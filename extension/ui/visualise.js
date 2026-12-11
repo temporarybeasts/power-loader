@@ -14,7 +14,7 @@ const load = () => (loading ||= Promise.all([import('../vendor/cytoscape/cytosca
   return cytoscape;
 }));
 
-const ROLE_WORDS = { guide: 'Visit', input: 'Clip', output: 'Fill', email: 'Email', scan: 'Scan', fetch: 'Fetch' };
+const ROLE_WORDS = { guide: 'Visit', input: 'Clip', output: 'Fill', email: 'Email', document: 'Document', scan: 'Scan', fetch: 'Fetch' };
 const KIND_WORDS = { visit: 'Visit', read: 'Read', note: 'Note', check: 'Check', decide: 'Decide', fill: 'Fill', email: 'Email', other: 'Do' };
 
 /**
@@ -51,7 +51,7 @@ function style() {
     } },
     { selector: 'node.t-start, node.t-end', style: { shape: 'ellipse', width: 64, height: 32, padding: 0, 'background-color': c.surface, color: c.muted } },
     { selector: 'node.t-question, node.t-decision', style: { shape: 'round-diamond', 'background-color': c.magicSoft, 'border-color': c.magic, width: 260, padding: 34, 'text-max-width': 180 } },
-    { selector: 'node.r-email', style: { shape: 'round-tag' } },
+    { selector: 'node.r-email, node.r-document', style: { shape: 'round-tag' } },
     { selector: 'node.r-output', style: { 'border-width': 2.5 } },
     { selector: 'node.s-grounded, node.s-done', style: { 'border-color': c.ok, 'background-color': c.okSoft } },
     { selector: 'node.s-todo', style: { 'border-style': 'dashed', 'border-color': c.muted, 'background-color': c.surface, color: c.muted } },

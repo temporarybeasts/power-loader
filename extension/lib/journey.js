@@ -3,12 +3,13 @@
 // steps.json and timelines.json, so they are validated like any other library input. Pure functions.
 //
 // steps.json      { schema: 'powerloader-steps/1', steps: [Step] }, in the order the caseworker takes them
-//   Step          { id, name, role: 'guide' | 'input' | 'output' | 'email' | 'scan' | 'fetch', text, links: [{ label, url, to? }],
+//   Step          { id, name, role: 'guide' | 'input' | 'output' | 'email' | 'scan' | 'fetch' | 'document', text, links: [{ label, url, to? }],
 //                   url?, match? (guide pages, and a fetch step's trigger page), profileId? (input), formId? (output),
 //                   choose? { label, next, url } (guide: the caseworker chooses the case here, and the next page's
 //                   address, url, a template with {ref} in it once, gives the case reference),
 //                   fetch? { requests: [Request], then?: { url, to?, open: 'ask' } } (fetch),
 //                   email? { to, cc?, subject, body } (email), scan? { fields: { key: { anchor?, pattern? } } } (scan),
+//                   document? { template: Template, filename? } (document),
 //                   annotations? [Annotation] (notes drawn on the step's page; see lib/annotations.js),
 //                   autoClipDelay? ms (input: with auto-clip on, wait this long after the page loads, for pages that load their data),
 //                   when? Condition | [Condition] (the step is needed only when the condition holds, or all of a list
@@ -28,6 +29,10 @@
 //                 (row, a selector) whose attribute equals a shown row's key value; fixed text, no case value.
 //   A link's url is a template: {ref} is the case reference, {fieldKey} the case's value for that field.
 //   An email's parts are templates too; the caseworker opens it in their email app with a mailto: link.
+//   Template      { name, data (the .docx, base64, at most 1 MB), size, uses: [name], merge: [name] }: a Word
+//                 document whose {fieldKey}s (uses) and merge fields (merge, matched to fields by key or label)
+//                 are filled in from the case; filename, a text template, names the document it makes. The
+//                 caseworker saves it on their computer; Power Loader sends it nowhere (lib/docx.js).
 //   A scan step reads a screenshot or document with OCR on this computer: each field (or ref) is the text
 //   after its anchor, or the first text that matches its pattern, else what follows the field's label.
 // timelines.json  { schema: 'powerloader-timelines/1', timelines: [{ id, name, series: [Series] }] }
@@ -37,13 +42,14 @@ import { fieldState, settled } from './case.js';
 import { display, norm } from './fields.js';
 import { annotationErrors } from './annotations.js';
 import { literalOrigin } from './access.js';
+import { MAX_TEMPLATE, isBase64, mergeKey, TODAY, isoDay } from './docx.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v, max = 200) => typeof v === 'string' && v.trim() && v.length <= max;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 export const STEPS_SCHEMA = 'powerloader-steps/1';
 export const TIMELINES_SCHEMA = 'powerloader-timelines/1';
-export const STEP_ROLES = ['guide', 'input', 'output', 'email', 'scan', 'fetch'];
+export const STEP_ROLES = ['guide', 'input', 'output', 'email', 'scan', 'fetch', 'document'];
 // A fetch step's requests, at most, so a mistaken flow can't hammer a system (docs/plans/fetch-steps.md).
 export const MAX_REQUESTS = 6;
 // A list request's addresses, at most: one page of a list (docs/plans/system-homepages-and-inbox-triage.md at v1.1.0, D1).
@@ -339,6 +345,62 @@ export function emailErrors(email, fields) {
   return out;
 }
 
+// ------------------------------------------------------------------ document steps
+
+export const FILENAME_MAX = 300;
+const NAME_LIST = (v) => Array.isArray(v) && v.length <= 200 && v.every((n) => typeof n === 'string' && n.length <= 120);
+/** A template as a flow or steps.json keeps it, or null when it isn't one: its .docx as base64, at most MAX_TEMPLATE. */
+export function cleanTemplate(t) {
+  if (!isObj(t) || !isBase64(t.data) || !t.data || t.data.length > Math.ceil(MAX_TEMPLATE / 3) * 4) return null;
+  return {
+    name: String(t.name || 'template.docx').replace(/[\u0000-\u001f]/g, '').slice(0, 120), data: t.data, size: Math.floor(t.data.length / 4) * 3,
+    uses: NAME_LIST(t.uses) ? [...new Set(t.uses)] : [], merge: NAME_LIST(t.merge) ? [...new Set(t.merge)] : [],
+  };
+}
+
+/** The names a document uses that aren't the case reference, today or a field: its {name}s and merge fields. */
+export function documentUnknown(doc, fields) {
+  const t = doc?.template;
+  const names = [...(t?.uses || []), ...templateVars(doc?.filename)].filter((v) => v !== 'ref' && v !== TODAY && !Object.hasOwn(fields, v));
+  const merge = (t?.merge || []).filter((n) => !mergeKey(n, fields));
+  return { names: [...new Set(names)], merge: [...new Set(merge)] };
+}
+
+/** The fields a document fills in: its {name}s, its merge fields matched to fields, and its file name's. */
+export function documentKeys(doc, fields) {
+  const t = doc?.template;
+  return [...new Set([...(t?.uses || []), ...templateVars(doc?.filename), ...(t?.merge || []).map((n) => mergeKey(n, fields)).filter(Boolean)])];
+}
+
+/** Problems with a document step: no template, one that is too large, names that aren't fields. */
+export function documentErrors(doc, fields) {
+  const out = [];
+  if (!isObj(doc)) return ['needs a Word template'];
+  if (!doc.template) out.push('needs a Word template');
+  else if (!cleanTemplate(doc.template)) out.push(`template must be a .docx of at most ${MAX_TEMPLATE / 1_000_000} MB`);
+  if (doc.filename !== undefined && (typeof doc.filename !== 'string' || doc.filename.length > FILENAME_MAX)) out.push(`file name must be text of at most ${FILENAME_MAX} characters`);
+  const { names, merge } = documentUnknown(doc, fields);
+  if (names.length) out.push(`uses ${names.map((v) => `{${v}}`).join(', ')}, which ${names.length === 1 ? 'isn’t a field' : 'aren’t fields'}`);
+  if (merge.length) out.push(`has merge field${merge.length === 1 ? '' : 's'} ${merge.join(', ')}, which ${merge.length === 1 ? 'isn’t a field' : 'aren’t fields'}`);
+  return out;
+}
+
+// A file name: no folder, nothing a file system refuses, at most 120 characters, ending .docx.
+const fileSafe = (s) => s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').replace(/^[\s.]+|[\s.]+$/g, '');
+
+/**
+ * The name of the document a step makes for this case: its file name template filled in (else the template's
+ * name and the case reference), made safe to save; {today} is the day, as 2026-03-03, so names sort by date.
+ * { filename, missing: [name] }.
+ */
+export function documentFor(doc, vars, templateName = doc?.template?.name, now = new Date()) {
+  const base = String(templateName || 'document').replace(/\.docx$/i, '');
+  const tpl = String(doc?.filename || '').trim() || `${base} {ref}`;
+  const f = fillText(tpl.replace(/\.docx$/i, ''), { [TODAY]: isoDay(now), ...vars });
+  const name = (fileSafe(f.text).slice(0, 115).trim() || fileSafe(base) || 'document');
+  return { filename: `${name}.docx`, missing: f.missing };
+}
+
 // ------------------------------------------------------------------ scan steps
 
 export const REF_LABEL = 'Case reference';
@@ -404,12 +466,13 @@ export function validateSteps(doc, fields = {}) {
     if (!str(s.id, 80) || ids.has(s.id)) errors.push(`${at}: "id" must be a unique string`);
     ids.add(s.id);
     if (!str(s.name, 80)) errors.push(`${at}: "name" must be a non-empty string`);
-    if (!STEP_ROLES.includes(s.role)) errors.push(`${at}: "role" must be guide, input, output, email, scan or fetch`);
+    if (!STEP_ROLES.includes(s.role)) errors.push(`${at}: "role" must be guide, input, output, email, scan, fetch or document`);
     if (s.text !== undefined && (typeof s.text !== 'string' || s.text.length > 5000)) errors.push(`${at}: "text" must be a string of at most 5000 characters`);
     if (s.role === 'output' && !str(s.formId, 80)) errors.push(`${at}: a form step needs "formId"`);
     if (s.role === 'input' && !str(s.profileId, 120)) errors.push(`${at}: a page step needs "profileId"`);
     if (s.url !== undefined && !/^https?:\/\//.test(String(s.url))) errors.push(`${at}: "url" must be a web address`);
     if (s.role === 'email') for (const e of emailErrors(s.email, fields)) errors.push(`${at}: the email ${e}`);
+    if (s.role === 'document') for (const e of documentErrors(s.document, fields)) errors.push(`${at}: the document ${e}`);
     for (const e of annotationErrors(s.annotations, fields)) errors.push(`${at}: ${e}`);
     if (s.when !== undefined) for (const e of whenErrors(s.when, fields)) errors.push(`${at}: ${e}`);
     if (s.autoClipDelay !== undefined && !(Number.isInteger(s.autoClipDelay) && s.autoClipDelay >= 0 && s.autoClipDelay <= MAX_CLIP_DELAY)) errors.push(`${at}: "autoClipDelay" must be a whole number of milliseconds, at most ${MAX_CLIP_DELAY}`);
@@ -686,7 +749,7 @@ export function nextStepAfter(c, lib, step) {
  * { kind, label, stepId, url?, missing?, text?, linkIndex? } or null for no main button. kind is one of
  * 'go' (to the step's page), 'needs' (its address needs a value the case lacks: no button), 'clip', 'fill',
  * 'on-page' (the step is done on the page: no button, text says what), 'link' (a page to visit's first link),
- * 'email', 'fetch', 'next' (to the next step not done), 'finish', 'blocked' (no button).
+ * 'email', 'document', 'fetch', 'next' (to the next step not done), 'finish', 'blocked' (no button).
  */
 export function nextStepAction(c, lib, { url = null, info = {}, chosen = null, blocked = () => false, navigable = () => true } = {}) {
   const cur = openStep(c, lib, { url, chosen });
@@ -718,6 +781,7 @@ export function nextStepAction(c, lib, { url = null, info = {}, chosen = null, b
     if (s.role === 'fetch') return { kind: 'fetch', label: 'Fetch', ...base };
   }
   if (s.role === 'email') return { kind: 'email', label: 'Open in your email app', ...base };
+  if (s.role === 'document') return { kind: 'document', label: 'Make the document', ...base };
   if (s.role === 'scan') return null;
   const own = stepUrl(c, lib, s, vars);
   if (own.url) {
@@ -747,7 +811,7 @@ export function wantStep(c, id) {
 /** Where a step's own page is, for "Open it": a page to visit's (or a fetch step's trigger) address, a form's, or a page's link pattern. */
 export function stepAddress(lib, step) {
   if (step.role === 'guide' || step.role === 'fetch') return step.url || '';
-  if (step.role === 'email' || step.role === 'scan') return '';
+  if (step.role === 'email' || step.role === 'scan' || step.role === 'document') return '';
   if (step.role === 'output') return lib.forms[step.formId]?.url || '';
   return lib.profiles.find((p) => p.id === step.profileId)?.urlPattern || '';
 }

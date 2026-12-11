@@ -5,7 +5,7 @@
 //
 // Flow: { schema, id, name, guidance, created, updated, fields: { key: FieldDef }, pages: [Page],
 //         journey?: [pageId] (the order the caseworker takes the pages), timelines?: [Timeline] }
-// Page: { id, role: 'output' | 'input' | 'guide' | 'email' | 'scan' | 'fetch', name, url, required: [key], draft: Draft | null,
+// Page: { id, role: 'output' | 'input' | 'guide' | 'email' | 'scan' | 'fetch' | 'document', name, url, required: [key], draft: Draft | null,
 //         match? (guide pages and fetch steps), step?: { text, links: [{ id, label, url, to }], when? (a condition or a list: lib/journey.js) },
 //         choose?: { label, next: pageId } (a guide page where the caseworker chooses the case: the next page's
 //         address, which has {ref} in it, gives the case reference),
@@ -14,6 +14,7 @@
 //         page each.pageId reads (the trigger page's own profile, a child of the step too), read with pageId.
 //         parent?: fetch step id (a page to clip that a fetch step fetches: not a step of its own),
 //         email? { to, cc, subject, body } (email steps), scan? { reads: [{ key, anchor, pattern }] } (scan steps),
+//         document? { template: Template | null, filename } (document steps; Template as lib/journey.js has it),
 //         annotations?: [{ id, selector, type, style, html }] (notes drawn on the page; see lib/annotations.js),
 //         autoClipDelay?: ms (input pages: with auto-clip on, how long to wait after the page loads) }
 //   An output page's draft is a fill draft (box → field); an input page's is an extraction draft. A guide
@@ -23,6 +24,8 @@
 //   its fields like a page to clip, and can read the case reference (key "ref"). A fetch step fetches pages
 //   from its trigger page (url and match, as for a page to visit) when the caseworker presses its button; each
 //   request's page is an ordinary page to clip with parent set, so its profile, tests and the contract are reused.
+//   A document step is a Word template, kept in the flow as base64, filled in from the case and saved by the
+//   caseworker on their computer (lib/docx.js).
 // Timeline: { id, name, series: [{ id, label, kind: 'bar' | 'point', colour, shape, gaps,
 //             source: { type: 'page', pageId, rows, label, start, end, at } | { type: 'fields', start, end, at } }] }
 import './locators.js';
@@ -33,15 +36,15 @@ import { addressFromSystem, coverage, flattenSteps, flowRoutes, KINDS, kindOf } 
 import { allowed, globVerdict, isBackgroundRule } from './access.js';
 import { LIMITS as NOTE_LIMITS, annotationErrors, noteVars } from './annotations.js';
 import { newerMessage, unreadableSchemas } from './schemas.js';
-import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_LIST, MAX_REQUESTS, SHAPES, STEPS_SCHEMA, TIMELINES_SCHEMA, WHEN_IS, chooseTemplateErrors, conditionsOf, showErrors, emailErrors, fetchTemplateErrors, scanErrors, templateErrors, templateVars, whenErrors } from './journey.js';
+import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_LIST, MAX_REQUESTS, SHAPES, STEPS_SCHEMA, TIMELINES_SCHEMA, WHEN_IS, chooseTemplateErrors, conditionsOf, showErrors, emailErrors, documentErrors, documentKeys, cleanTemplate, FILENAME_MAX, fetchTemplateErrors, scanErrors, templateErrors, templateVars, whenErrors } from './journey.js';
 import {
   editDraft, editPicks, exportBody, newFillDraft, newPageDraft, picksOf, randomDraftId, rowPicksOf, SCHEMA as PROFILE_SCHEMA, SCHEMA_1, suggestPatterns,
 } from './drafts.js';
 
 export const FLOW_SCHEMA = 'powerloader-flow/1';
-export const ROLES = { output: 'Form to fill', input: 'Page to clip', guide: 'Page to visit', email: 'Email to send', scan: 'Screenshot to read', fetch: 'Pages to fetch' };
+export const ROLES = { output: 'Form to fill', input: 'Page to clip', guide: 'Page to visit', email: 'Email to send', scan: 'Screenshot to read', fetch: 'Pages to fetch', document: 'Document to make' };
 // Steps that aren't a web page: nothing to bind, read or fill on a page.
-export const OFF_PAGE = ['email', 'scan'];
+export const OFF_PAGE = ['email', 'scan', 'document'];
 // A flow needs a form to fill and a page to clip; pages to visit are optional. A flow that fetches a list of
 // links can have no form: its results are rows (an inbox triage), and the page that reads each link is its page.
 const NEEDED = ['output', 'input'];
@@ -58,6 +61,7 @@ export function newPage(role, n = 1) {
     id: rid('p'), role, name: `${ROLES[role]} ${n}`, url: '', required: [], draft: null, ...(role === 'guide' || role === 'fetch' ? { match: '' } : {}),
     ...(role === 'email' ? { email: { to: '', cc: '', subject: '', body: '' } } : {}), ...(role === 'scan' ? { scan: { reads: [] } } : {}),
     ...(role === 'fetch' ? { fetch: { requests: [], then: { to: '', url: '', open: 'ask' } } } : {}),
+    ...(role === 'document' ? { document: { template: null, filename: '' } } : {}),
   };
 }
 
@@ -102,7 +106,7 @@ export function removePage(flow, id) {
 
 // ------------------------------------------------------------------ the caseworker's steps
 
-const ROLE_ORDER = { guide: 0, fetch: 0, input: 1, scan: 1, output: 2, email: 3 };
+const ROLE_ORDER = { guide: 0, fetch: 0, input: 1, scan: 1, output: 2, email: 3, document: 3 };
 
 /**
  * The pages in the order the caseworker takes them: the author's order, then any page not placed yet. A page
@@ -354,6 +358,21 @@ export function setEmail(page, change) {
     for (const k of Object.keys(change)) delete page.emailBy[k];
     if (!Object.keys(page.emailBy).length) delete page.emailBy;
   }
+}
+
+/**
+ * Set a document step's template, { name, data (base64), uses, merge } from lib/docx.js templateFields(), or
+ * null to take it off; and its file name, a text template. Throws when the template is too large to keep.
+ */
+export function setDocument(page, { template, filename } = {}) {
+  page.document = { template: null, filename: '', ...(page.document || {}) };
+  if (template === null) page.document.template = null;
+  else if (template !== undefined) {
+    const t = cleanTemplate(template);
+    if (!t) throw new Error('The template must be a Word document (.docx) of at most 1 MB');
+    page.document.template = t;
+  }
+  if (typeof filename === 'string') page.document.filename = filename.slice(0, FILENAME_MAX);
 }
 
 /** The values a scan step reads: { key, anchor, pattern }, key a field of the flow or ref. */
@@ -931,6 +950,10 @@ export function validateFlow(flow, { access = null } = {}) {
       if (!String(p.email?.to || '').trim()) out.push(issue('warn', 'email-no-to', `${what} has no address to send to: the caseworker chooses who it goes to in their email app`, { pageId: p.id }));
       continue;
     }
+    if (p.role === 'document') {
+      for (const e of documentErrors(p.document, flow.fields)) out.push(issue('error', 'document-bad', `${what}: the document ${e}`, { pageId: p.id }));
+      continue;
+    }
     if (p.role === 'scan') {
       for (const e of scanErrors(scanSpec(p), flow.fields)) out.push(issue('error', 'scan-bad', `${what} ${e}`, { pageId: p.id }));
       continue;
@@ -1101,6 +1124,7 @@ function usedElsewhere(flow) {
   for (const p of flow.pages) for (const l of p.step?.links || []) templateVars(linkUrl(flow, l)).forEach((v) => keys.add(v));
   for (const p of pagesOf(flow, 'fetch')) for (const u of [...requestsOf(p).map((r) => requestUrl(flow, r)), thenUrl(flow, p)]) templateVars(u).forEach((v) => keys.add(v));
   for (const p of pagesOf(flow, 'email')) for (const v of Object.values(p.email || {})) templateVars(v).forEach((k) => keys.add(k));
+  for (const p of pagesOf(flow, 'document')) documentKeys(p.document, flow.fields).forEach((k) => keys.add(k));
   for (const p of flow.pages) for (const n of notesOf(p)) noteVars(n).forEach((k) => keys.add(k));
   return keys;
 }
@@ -1221,6 +1245,7 @@ function compileSteps(flow, compiled) {
       ...(choosesFrom(flow, p) ? { choose: { label: p.choose.label || CHOOSE_LABEL, next: p.choose.next, url: pageAddress(choosesFrom(flow, p)) } } : {}),
       ...(p.role === 'fetch' ? { fetch: fetchSpec(flow, p, compiled) } : {}),
       ...(p.role === 'email' ? { email: emailSpec(p) } : {}), ...(p.role === 'scan' ? { scan: scanSpec(p) } : {}),
+      ...(p.role === 'document' ? { document: documentSpec(p) } : {}),
       ...(notesOf(p).length ? { annotations: structuredClone(notesOf(p)) } : {}),
       ...(p.role === 'input' && p.autoClipDelay ? { autoClipDelay: p.autoClipDelay } : {}),
       ...(conditionsOf(p.step?.when).length && !whenErrors(p.step.when, flow.fields).length ? { when: structuredClone(p.step.when) } : {}),
@@ -1240,6 +1265,8 @@ function fetchSpec(flow, p, compiled) {
 
 // An email step as steps.json has it: only the parts that are set.
 const emailSpec = (p) => Object.fromEntries(Object.keys(EMAIL_PARTS).map((k) => [k, String(p.email?.[k] || '')]).filter(([k, v]) => v || k === 'to'));
+// A document step as steps.json has it: its template, and its file name when it has one.
+const documentSpec = (p) => ({ template: cleanTemplate(p.document?.template), ...(String(p.document?.filename || '').trim() ? { filename: p.document.filename.trim() } : {}) });
 // A scan step as steps.json has it: { fields: { key: { anchor?, pattern? } } }.
 const scanSpec = (p) => ({
   fields: Object.fromEntries(readsOf(p).map((r) => [r.key, { ...(r.anchor?.trim() ? { anchor: r.anchor.trim() } : {}), ...(r.pattern?.trim() ? { pattern: r.pattern.trim() } : {}) }])),
@@ -1290,6 +1317,10 @@ function pageExtras(p) {
     // The parts set from the person's answer to the assistant, for them to check.
     const by = isObj(p.emailBy) ? Object.keys(p.emailBy).filter((k) => ['to', 'cc'].includes(k) && p.emailBy[k] === 'ai') : [];
     if (by.length) out.emailBy = Object.fromEntries(by.map((k) => [k, 'ai']));
+  }
+  if (p.role === 'document') {
+    const d = isObj(p.document) ? p.document : {};
+    out.document = { template: cleanTemplate(d.template), filename: typeof d.filename === 'string' ? d.filename.slice(0, FILENAME_MAX) : '' };
   }
   if (p.role === 'scan') {
     const reads = Array.isArray(p.scan?.reads) ? p.scan.reads : [];
