@@ -61,6 +61,8 @@ test('a document’s file name is its template filled in and made safe to save',
   assert.deepEqual(documentFor({ filename: '{ref} {lastName} letter' }, vars), { filename: 'HSG 1042 O’Neil Jr letter.docx', missing: [] });
   assert.equal(documentFor({ template: { name: 'Award letter.docx' } }, vars).filename, 'Award letter HSG 1042.docx', 'no file name: the template’s, and the reference');
   assert.deepEqual(documentFor({ filename: '{nope}.docx' }, vars).missing, ['nope']);
+  assert.equal(documentFor({ filename: '{ref} letter {today}' }, vars, undefined, new Date(2026, 2, 3)).filename, 'HSG 1042 letter 2026-03-03.docx', '{today} as a date that sorts');
+  assert.deepEqual(documentErrors({ template: { name: 't.docx', data: 'AAAA', uses: ['today'], merge: ['Today'] }, filename: '{today}' }, {}), [], 'today is built in');
   assert.equal(documentFor({ filename: `${'a'.repeat(200)}` }, vars).filename.length, 120);
 });
 

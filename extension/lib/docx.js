@@ -10,6 +10,40 @@ export const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordproc
 export const MAX_TEMPLATE = 1_000_000;
 // A template the caseworker picks for one document, at most: it is only held while they make it.
 export const MAX_PICKED = 20_000_000;
+// The built-in name for the day the document is made, beside ref: {today}, or a merge field called Today.
+export const TODAY = 'today';
+
+// ------------------------------------------------------------------ dates
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const pad = (n, w = 2) => String(n).padStart(w, '0');
+/** A day on this computer's clock as YYYY-MM-DD. */
+export const isoDay = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/**
+ * A YYYY-MM-DD date written with a Word date picture (a merge field's \@ switch): d dd ddd dddd for the day,
+ * M MM MMM MMMM (or m…) for the month, yy yyyy for the year, 'text' as it is, and anything else as it is. With no
+ * picture, as a person reads it: 3 Mar 2026. null when the date isn't one.
+ */
+export function formatDate(iso, picture = 'd MMM yyyy') {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return null;
+  const parts = {
+    d: String(d), dd: pad(d), ddd: DAYS[day.getUTCDay()].slice(0, 3), dddd: DAYS[day.getUTCDay()],
+    M: String(mo), MM: pad(mo), MMM: MONTHS[mo - 1].slice(0, 3), MMMM: MONTHS[mo - 1],
+    y: pad(y % 100), yy: pad(y % 100), yyy: String(y), yyyy: String(y),
+  };
+  // A document's date has no time, so m is the month too, as people often write it (d mmmm yyyy).
+  return String(picture).replace(/'([^']*)'|d{1,4}|[Mm]{1,4}|y{1,4}/g, (t, lit) => (lit !== undefined ? lit : parts[t.replace(/m/g, 'M')] ?? t));
+}
+
+// A merge field's date picture: \@ "d MMMM yyyy", or \@ dd/MM/yyyy with no spaces. null when it has none.
+const PICTURE = /\\@\s*(?:"([^"]*)"|([^\s\\]+))/;
+const pictureOf = (instr) => { const m = PICTURE.exec(unescape(instr)); return m ? (m[1] ?? m[2]) : null; };
 
 // ------------------------------------------------------------------ zip
 
@@ -93,7 +127,8 @@ const PARA = /<\/?w:p[\s>/]/;
 const squash = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
 /**
  * The case value a Word merge field's name stands for: the field with that key (any case), or whose label it is
- * (spaces as _ or left out, any case); ref is the case reference. null when it is none of them.
+ * (spaces as _ or left out, any case); ref is the case reference, and Today the day it is made (unless a field
+ * is called that). null when it is none of them.
  */
 export function mergeKey(name, fields = {}) {
   if (Object.hasOwn(fields, name) || name === 'ref') return name;
@@ -102,6 +137,7 @@ export function mergeKey(name, fields = {}) {
   if (want === 'ref' || want === 'casereference') return 'ref';
   for (const k of Object.keys(fields)) if (squash(k) === want) return k;
   for (const [k, f] of Object.entries(fields)) if (f?.label && squash(f.label) === want) return k;
+  if (want === 'today' || want === 'todaysdate') return TODAY;
   return null;
 }
 
@@ -222,13 +258,21 @@ function applyEdits(xml, edits) {
 
 const valueRun = (rPr, v) => `<w:r>${rPr}<w:t xml:space="preserve">${escape(clean(v))}</w:t></w:r>`;
 
-function mergeFields(xml, vars, fields, missing) {
+// A merge field's value: the case's, or a date written with the field's \@ picture when it has one.
+function fieldValue(key, instr, vars, dates) {
+  const v = key ? vars[key] : null;
+  if (v == null || v === '') return v;
+  const picture = pictureOf(instr);
+  return (picture && formatDate(dates[key], picture)) || v;
+}
+
+function mergeFields(xml, vars, fields, dates, missing) {
   // Simple fields: <w:fldSimple w:instr="MERGEFIELD name"> with its result runs inside.
   let out = xml.replace(SIMPLE, (all, instr, inner) => {
     const name = mergeName(instr);
     if (!name) return all;
     const key = mergeKey(name, fields);
-    const v = key ? vars[key] : null;
+    const v = fieldValue(key, instr, vars, dates);
     if (v == null || v === '') { missing.add(key || name); return all; }
     return valueRun(/<w:rPr>[\s\S]*?<\/w:rPr>/.exec(inner || '')?.[0] || '', v);
   });
@@ -238,7 +282,7 @@ function mergeFields(xml, vars, fields, missing) {
     const name = mergeName(f.instr);
     if (!name || f.nested) continue;
     const key = mergeKey(name, fields);
-    const v = key ? vars[key] : null;
+    const v = fieldValue(key, f.instr, vars, dates);
     if (v == null || v === '') { missing.add(key || name); continue; }
     edits.push({ start: f.start, end: f.stop, text: valueRun(f.rPr, v) });
   }
@@ -248,10 +292,15 @@ function mergeFields(xml, vars, fields, missing) {
 
 /**
  * Fill a template from a case's values (caseVars(), as text). vars: { ref, fieldKey: value }; fields: the
- * flow's fields, to match merge fields by label. A name with no value is left as it is and is in missing.
+ * flow's fields, to match merge fields by label. now: when it is made, for {today} (unless a field is called
+ * today) and the files' times. dates: { fieldKey: YYYY-MM-DD } for the case's dates, so a merge field's \@
+ * picture can write them its way. A name with no value is left as it is and is in missing.
  * Returns { bytes: Uint8Array (.docx), missing: [name] }.
  */
-export async function mergeDocx(bytes, vars, fields = {}, date = new Date()) {
+export async function mergeDocx(bytes, values, fields = {}, { now = new Date(), dates: caseDates = {} } = {}) {
+  const today = Object.hasOwn(fields, TODAY) ? {} : { [TODAY]: formatDate(isoDay(now)) };
+  const vars = { ...values, ...today };
+  const dates = { ...caseDates, ...(today[TODAY] ? { [TODAY]: isoDay(now) } : {}) };
   const files = await readZip(bytes);
   if (!files.some((f) => f.name === 'word/document.xml')) throw new Error('This isn’t a Word document (.docx)');
   const dec = new TextDecoder();
@@ -259,12 +308,12 @@ export async function mergeDocx(bytes, vars, fields = {}, date = new Date()) {
   const missing = new Set();
   const out = files.map(({ name, data }) => {
     if (isTextPart(name)) {
-      const xml = mergeFields(mergeText(dec.decode(data), vars, missing), vars, fields, missing);
+      const xml = mergeFields(mergeText(dec.decode(data), vars, missing), vars, fields, dates, missing);
       return [name, enc.encode(xml)];
     }
     // The mail merge's data source goes, or Word asks for it when the document opens.
     if (name === 'word/settings.xml') return [name, enc.encode(dec.decode(data).replace(/<w:mailMerge>[\s\S]*?<\/w:mailMerge>|<w:mailMerge\/>/g, ''))];
     return [name, data];
   });
-  return { bytes: zipFiles(out, date), missing: [...missing] };
+  return { bytes: zipFiles(out, now), missing: [...missing] };
 }

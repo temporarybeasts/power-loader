@@ -107,13 +107,16 @@ const picked = new Map();
 function documentPlan(context, s) {
   const { data, lib } = context;
   const vars = caseVars(data.case, lib, { text: true });
+  // The case's dates as YYYY-MM-DD, for a merge field that says how to write a date (\@ "d MMMM yyyy").
+  const raw = caseVars(data.case, lib);
+  const dates = Object.fromEntries(Object.keys(raw).filter((k) => lib.fields[k]?.type === 'date').map((k) => [k, raw[k]]));
   const mine = picked.get(s.id);
   const template = mine && !mine.error ? mine : s.document?.template || null;
   const doc = { ...s.document, template };
   // A name the template uses that isn't a field can't be given a value: it is left in, and said, not asked for.
   const missing = documentKeys(doc, lib.fields).filter((k) => (k === 'ref' || Object.hasOwn(lib.fields, k)) && (vars[k] == null || vars[k] === ''));
   const { filename } = documentFor(s.document, vars, template?.name);
-  return { vars, template, doc, picked: mine || null, missing, unknown: documentUnknown(doc, lib.fields), filename };
+  return { vars, dates, template, doc, picked: mine || null, missing, unknown: documentUnknown(doc, lib.fields), filename };
 }
 
 /** The values a document step still needs from the case. */
@@ -146,7 +149,7 @@ export function documentBlock(context, s, done, { main = !done } = {}) {
   const make = async () => {
     try {
       const bytes = plan.picked && !plan.picked.error ? plan.picked.bytes : fromBase64(template.data);
-      const out = await mergeDocx(bytes, plan.vars, lib.fields);
+      const out = await mergeDocx(bytes, plan.vars, lib.fields, { dates: plan.dates });
       await saveFile(filename, out.bytes, DOCX_TYPE, { saveAs: true });
       await act.update((cs) => {
         logEvent(cs, 'make_document', { detail: s.name });

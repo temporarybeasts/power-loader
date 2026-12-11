@@ -30,7 +30,7 @@ import { jsonTree } from './json-tree.js';
 import { hostsLayer } from '../lib/access.js';
 import { flattenSteps, procedureGuidance } from '../lib/procedures.js';
 import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_REQUESTS, SHAPES, WHEN_IS, caseVars, colourOf, conditionsOf, documentUnknown, REF_LABEL, templateVars } from '../lib/journey.js';
-import { MAX_TEMPLATE, mergeKey, templateFields, toBase64 } from '../lib/docx.js';
+import { MAX_TEMPLATE, TODAY, mergeKey, templateFields, toBase64 } from '../lib/docx.js';
 import { ANNOTATION_TYPES, STYLE_PRESETS } from '../lib/annotations.js';
 import { noteState } from './annotate.js';
 import { parseSnapshot } from '../lib/ai/snapshot.js';
@@ -1677,10 +1677,10 @@ function documentCard(context, flow, page) {
   const inputId = `fl-doc-file-${page.id}`;
   const nameId = `fl-doc-name-${page.id}`;
   const unknown = documentUnknown(d, flow.fields);
-  const label = (k) => (k === 'ref' ? REF_LABEL : flow.fields[k]?.label || k);
-  const used = t ? [...t.uses.map((n) => ({ text: `{${n}}`, key: n === 'ref' || flow.fields[n] ? n : null })), ...t.merge.map((n) => ({ text: `«${n}»`, key: mergeKey(n, flow.fields) }))] : [];
+  const label = (k) => (k === 'ref' ? REF_LABEL : flow.fields[k]?.label || (k === TODAY ? 'The day it’s made' : k));
+  const used = t ? [...t.uses.map((n) => ({ text: `{${n}}`, key: n === 'ref' || n === TODAY || flow.fields[n] ? n : null })), ...t.merge.map((n) => ({ text: `«${n}»`, key: mergeKey(n, flow.fields) }))] : [];
   return h('div', { class: 'stack', style: 'gap:6px' },
-    Paragraph({ muted: true }, 'In Word, write {field} where a value goes, such as Dear {title} {lastName}, or use Mailings › Insert Merge Field with a field’s name. On the Case tab the caseworker makes the document from the case and saves it on their computer. Power Loader doesn’t send it.'),
+    Paragraph({ muted: true }, 'In Word, write {field} where a value goes, such as Dear {title} {lastName}, or use Mailings › Insert Merge Field with a field’s name. {today}, or a merge field called Today, is the day the document is made. Dates are written as 3 Mar 2026; to write one another way, give its merge field a date format, such as MERGEFIELD Today \\@ "d MMMM yyyy" for 3 March 2026. On the Case tab the caseworker makes the document from the case and saves it on their computer. Power Loader doesn’t send it.'),
     h('div', { class: 'field' },
       h('span', {}, 'Template'),
       t ? h('div', { class: 'row', style: 'gap:8px' },
@@ -1697,7 +1697,7 @@ function documentCard(context, flow, page) {
     unknown.merge.length || unknown.names.length ? Paragraph({ muted: true }, 'A name that isn’t a field is left in the document as it is. Add the field to the flow, or correct the name in the template and choose it again.') : null,
     h('div', { class: 'field' },
       h('label', { for: nameId }, 'File name'),
-      h('span', { class: 'hint', id: `${nameId}-hint` }, `What the document is called when it is saved, with {field} for a value. Leave it empty for the template’s name and the case reference. Names it can use: ${VAR_HINT(flow)}.`),
+      h('span', { class: 'hint', id: `${nameId}-hint` }, `What the document is called when it is saved, with {field} for a value. Leave it empty for the template’s name and the case reference. Names it can use: ${VAR_HINT(flow)}, and {today} for the day, as 2026-03-03.`),
       draftInput(nameId, { id: nameId, type: 'text', 'aria-describedby': `${nameId}-hint`, value: d.filename || '', placeholder: 'e.g. {ref} {lastName} letter', onchange: (ev) => changePage(context, (f, p) => setDocument(p, { filename: ev.target.value }), 'File name saved') })));
 }
 

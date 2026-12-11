@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { crc32, zipFiles } from '../../extension/lib/zip.js';
-import { fromBase64, mergeDocx, mergeKey, readZip, templateFields, toBase64 } from '../../extension/lib/docx.js';
+import { formatDate, fromBase64, mergeDocx, mergeKey, readZip, templateFields, toBase64 } from '../../extension/lib/docx.js';
 
 const { window } = new JSDOM('');
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
@@ -62,7 +62,7 @@ async function deflatedZip(entries) {
 const FIELDS = { title: { label: 'Title' }, lastName: { label: 'Last name' }, address: { label: 'Address' }, postcode: { label: 'Postcode' }, firstName: { label: 'First name' } };
 const VARS = { ref: 'HSG-1042', title: 'Ms', lastName: 'Smith & <Jones>', address: '1 High Street\nTown', postcode: 'AB1 2CD', firstName: 'Ann' };
 
-const complex = (name, shown, rPr = '') => `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> MERGEFIELD ${name} \\* MERGEFORMAT </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>«${shown}»</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`;
+const complex = (name, shown, rPr = '', sw = '') => `<w:r>${rPr}<w:fldChar w:fldCharType="begin"/></w:r><w:r>${rPr}<w:instrText xml:space="preserve"> MERGEFIELD ${name} ${sw}\\* MERGEFORMAT </w:instrText></w:r><w:r>${rPr}<w:fldChar w:fldCharType="separate"/></w:r><w:r>${rPr}<w:t>«${shown}»</w:t></w:r><w:r>${rPr}<w:fldChar w:fldCharType="end"/></w:r>`;
 
 const TEMPLATE = [
   ['[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'],
@@ -92,7 +92,7 @@ test('a template’s {names} and merge fields are filled in, in the body, header
   assert.deepEqual(used.names.sort(), ['address', 'lastName', 'missingThing', 'postcode', 'ref', 'title']);
   assert.deepEqual(used.merge.sort(), ['First_Name', 'postcode']);
 
-  const { bytes: out, missing } = await mergeDocx(bytes, VARS, FIELDS, new Date(2026, 0, 2));
+  const { bytes: out, missing } = await mergeDocx(bytes, VARS, FIELDS, { now: new Date(2026, 0, 2) });
   assert.deepEqual(missing, ['missingThing'], 'a name with no value is left in and reported');
   const files = Object.fromEntries((await readZip(out)).map((f) => [f.name, new TextDecoder().decode(f.data)]));
   assert.deepEqual(Object.keys(files), TEMPLATE.map(([n]) => n), 'every part, in its order');
@@ -145,4 +145,32 @@ test('a file that isn’t a .docx, or is protected with a password, is refused i
 test('a template kept as base64 comes back byte for byte', () => {
   const bytes = new Uint8Array(70000).map((_, i) => (i * 31) & 0xff);
   assert.deepEqual(fromBase64(toBase64(bytes)), bytes);
+});
+
+test('{today} and a Today merge field are the day it is made; a merge field’s \\@ picture writes a date its way', async () => {
+  const fields = { ...FIELDS, decided: { label: 'Decision date', type: 'date' } };
+  const bytes = zipFiles([['word/document.xml', body([
+    para(run('Dated {today}')),
+    para('<w:fldSimple w:instr=" MERGEFIELD Today \\@ &quot;dddd d MMMM yyyy&quot; "><w:r><w:t>«Today»</w:t></w:r></w:fldSimple>'),
+    para(complex('Decision_Date', 'Decision_Date', '', '\\@ "dd/MM/yyyy" ')),
+    para(complex('decided', 'decided')),
+    para(complex('lastName', 'lastName', '', '\\@ "d MMMM yyyy" ')),
+  ].join(''))]]);
+  assert.deepEqual((await templateFields(bytes)).merge.map((n) => mergeKey(n, fields)), ['today', 'decided', 'decided', 'lastName']);
+  const { bytes: out, missing } = await mergeDocx(bytes, { ...VARS, decided: '3 Mar 2026' }, fields, { now: new Date(2026, 11, 11, 9), dates: { decided: '2026-03-03' } });
+  assert.deepEqual(missing, []);
+  const text = textOf(new TextDecoder().decode((await readZip(out))[0].data));
+  assert.equal(text, 'Dated 11 Dec 2026Friday 11 December 202603/03/20263 Mar 2026Smith & <Jones>', 'no picture: as a person reads it; a picture on a value that isn’t a date is ignored');
+  // A field the flow calls today is the case's, not the day.
+  const own = await mergeDocx(zipFiles([['word/document.xml', body(para(run('{today}')))]]), { today: 'x' }, { today: { label: 'Today' } });
+  assert.equal(textOf(new TextDecoder().decode((await readZip(own.bytes))[0].data)), 'x');
+});
+
+test('a Word date picture: day, month and year in their forms, quoted text kept, a date that isn’t one refused', () => {
+  assert.equal(formatDate('2026-03-03'), '3 Mar 2026');
+  assert.equal(formatDate('2026-03-03', 'd MMMM yyyy'), '3 March 2026');
+  assert.equal(formatDate('2026-03-03', 'dd/MM/yy'), '03/03/26');
+  assert.equal(formatDate('2026-03-03', 'dddd, d mmmm yyyy'), 'Tuesday, 3 March 2026', 'm is the month too');
+  assert.equal(formatDate('2026-03-03', "'Day' d"), 'Day 3');
+  assert.equal(formatDate('2026-02-30', 'd'), null);
 });

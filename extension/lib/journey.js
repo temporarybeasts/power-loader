@@ -42,7 +42,7 @@ import { fieldState, settled } from './case.js';
 import { display, norm } from './fields.js';
 import { annotationErrors } from './annotations.js';
 import { literalOrigin } from './access.js';
-import { MAX_TEMPLATE, isBase64, mergeKey } from './docx.js';
+import { MAX_TEMPLATE, isBase64, mergeKey, TODAY, isoDay } from './docx.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const str = (v, max = 200) => typeof v === 'string' && v.trim() && v.length <= max;
@@ -358,10 +358,10 @@ export function cleanTemplate(t) {
   };
 }
 
-/** The names a document uses that aren't the case reference or a field: its {name}s and its merge fields. */
+/** The names a document uses that aren't the case reference, today or a field: its {name}s and merge fields. */
 export function documentUnknown(doc, fields) {
   const t = doc?.template;
-  const names = [...(t?.uses || []), ...templateVars(doc?.filename)].filter((v) => v !== 'ref' && !Object.hasOwn(fields, v));
+  const names = [...(t?.uses || []), ...templateVars(doc?.filename)].filter((v) => v !== 'ref' && v !== TODAY && !Object.hasOwn(fields, v));
   const merge = (t?.merge || []).filter((n) => !mergeKey(n, fields));
   return { names: [...new Set(names)], merge: [...new Set(merge)] };
 }
@@ -390,12 +390,13 @@ const fileSafe = (s) => s.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ').repl
 
 /**
  * The name of the document a step makes for this case: its file name template filled in (else the template's
- * name and the case reference), made safe to save. { filename, missing: [name] }.
+ * name and the case reference), made safe to save; {today} is the day, as 2026-03-03, so names sort by date.
+ * { filename, missing: [name] }.
  */
-export function documentFor(doc, vars, templateName = doc?.template?.name) {
+export function documentFor(doc, vars, templateName = doc?.template?.name, now = new Date()) {
   const base = String(templateName || 'document').replace(/\.docx$/i, '');
   const tpl = String(doc?.filename || '').trim() || `${base} {ref}`;
-  const f = fillText(tpl.replace(/\.docx$/i, ''), vars);
+  const f = fillText(tpl.replace(/\.docx$/i, ''), { [TODAY]: isoDay(now), ...vars });
   const name = (fileSafe(f.text).slice(0, 115).trim() || fileSafe(base) || 'document');
   return { filename: `${name}.docx`, missing: f.missing };
 }
