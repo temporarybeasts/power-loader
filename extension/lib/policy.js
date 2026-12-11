@@ -16,6 +16,10 @@ export const POLICY_DEFAULTS = Object.freeze({
   library: Object.freeze({
     baseUrl: null, // e.g. "https://git.example.gov.uk/casework/powerloader-library/-/raw/{ref}/" (PLACEHOLDER)
     branch: 'main',
+    // How the commit to sync is found (lib/library-sync.js libraryHost): 'gitlab' asks GitLab's API for the branch's
+    // head; 'files' reads library.json's commit, or makes one from its contents; 'auto' is GitLab for a GitLab raw
+    // address (…/-/raw/{ref}/).
+    host: 'auto',
     pinCommit: null, // set during an incident to hold everyone on a known-good commit
     auth: 'none', // 'none' | 'token' | 'cookies' (PLACEHOLDER: decide with the enterprise git host)
     token: null, // read token when auth is 'token'; only ever from managed storage, never in a policy file

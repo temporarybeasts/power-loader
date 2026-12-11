@@ -21,7 +21,7 @@
 # test, and AMO signing (they need GitHub or AMO). The runners are Ubuntu 24.04; this machine may differ.
 set -uo pipefail
 
-ALL_JOBS=(test lint-ext build reproducible policy site firefox-esr firefox-latest playwright aquarium codeql osv gitleaks zizmor actionlint licences)
+ALL_JOBS=(test build policy site firefox-esr firefox-latest playwright aquarium codeql osv gitleaks zizmor actionlint licences)
 PUBLIC_REPO=surprisingly-ltd/power-loader
 
 # Tool versions: keep in step with .github/workflows (CI pins them by action SHA; these are what those run).
@@ -64,10 +64,10 @@ affected() { # file -> jobs
   case $1 in
     # case patterns: * matches / too. The first match wins, so the narrow folders come first.
     extension/*|tools/*|amo-metadata.json|server/*|.gitignore)
-                                                    echo test lint-ext build reproducible policy site firefox-esr firefox-latest playwright codeql ;;
+                                                    echo test build policy site firefox-esr firefox-latest playwright codeql ;;
     policies/*)                                     echo test policy ;;
-    demo/*)                                         echo test site build firefox-esr firefox-latest playwright codeql ;;
-    tests/*|fixtures/*)                             echo test firefox-esr firefox-latest playwright codeql ;;
+    demo/*)                                         echo test site build policy firefox-esr firefox-latest playwright codeql ;;
+    tests/*|fixtures/*)                             echo test policy firefox-esr firefox-latest playwright codeql ;;
     prototype/*)                                    echo test firefox-esr firefox-latest codeql ;;
     # aquarium (the agent harness, a subtree) is bundled into the extension: everything, its own checks too.
     vendor/aquarium/*)                              echo ALL ;;
@@ -93,15 +93,12 @@ else
       [[ $selected == *" $j "* ]] || selected+="$j "
     done
   done < <(git diff --name-only "$base_sha" "$sha")
-  # The reproducible check needs the build job's artifact.
-  [[ $selected == *" reproducible "* && $selected != *" build "* ]] && selected+="build "
 fi
 jobs=()
 for j in "${ALL_JOBS[@]}"; do
   [[ $selected == *" $j "* ]] || continue
   [[ ",$skip," == *",$j,"* ]] && continue
-  if [ $force = 0 ] && [ -e "$stamp" ] && grep -qx "$j" "$stamp" &&
-     ! { [ "$j" = build ] && [[ $selected == *" reproducible "* ]] && ! grep -qx reproducible "$stamp"; }; then
+  if [ $force = 0 ] && [ -e "$stamp" ] && grep -qx "$j" "$stamp"; then
     continue
   fi
   jobs+=("$j")
@@ -236,22 +233,21 @@ setup() { # vendor=true|false, in the current dir: .github/actions/setup (the in
 }
 
 job_test()     { setup && pnpm check:demo && pnpm check:procedures && pnpm test && pnpm test:prototype; }
-job_lint-ext() { setup && pnpm check:lint; }
-job_build()    { setup && pnpm check:vendor && pnpm build:ext && pnpm bundle:source &&
-                 ls dist/power-loader-*.zip && mkdir -p "$run_dir/artifact" && cp dist/power-loader-*.zip "$run_dir/artifact/"; }
-job_reproducible() {
-  setup false || return 1
-  [ -d "$run_dir/artifact" ] || { echo "Needs the build job's artifact (run build too)"; return 1; }
+# As CI's build job: lint, the vendor check, the build, then the package rebuilt from its source archive (as
+# AMO's reviewers do) and compared file by file. CI's build job also builds and checks the site: the site job does
+# that here, with the signed releases, as the Pages build does.
+job_build() {
+  setup && pnpm check:lint && pnpm check:vendor && pnpm build:ext && pnpm bundle:source || return 1
   local version work; version=$(node -p "require('./extension/manifest.json').version"); work=$(mktemp -d -p "$run_dir")
-  unzip -q "$run_dir/artifact/power-loader-${version}-src.zip" -d "$work/src" &&
+  unzip -q "dist/power-loader-${version}-src.zip" -d "$work/src" &&
   (cd "$work/src" && pnpm install --frozen-lockfile && pnpm build:ext) &&
-  unzip -q "$run_dir/artifact/power-loader-${version}.zip" -d "$work/ci" &&
+  unzip -q "dist/power-loader-${version}.zip" -d "$work/ci" &&
   unzip -q "$work/src/dist/power-loader-${version}.zip" -d "$work/rebuilt" &&
   diff -r "$work/ci" "$work/rebuilt" && echo "Rebuilt from source: identical to the CI build"
 }
 # Organisation builds (docs/organisation-builds.md): every sample policy file builds, and the package lints
 # clean against the same baseline; then the locked-down sample runs in Firefox ESR, installed as a normal add-on
-# (tests/tools/firefox-org-build.mjs), which CI's firefox (latest-esr) job also runs.
+# (tests/tools/firefox-org-build.mjs), which CI's firefox (org-build) job also runs.
 job_policy() {
   local ff; ff=$(tool_firefox esr) || return 1
   setup || return 1
@@ -282,10 +278,9 @@ job_site() {
   fi
   pnpm build:site && pnpm check:site
 }
-job_firefox() { # on ESR, the organisation build too, as CI's firefox (latest-esr) job does
+job_firefox() { # CI's firefox (org-build) is the policy job's first step here
   local ff; ff=$(tool_firefox "$1") || return 1
-  setup && "$ff" --version && POWERLOADER_FIREFOX=$ff pnpm test:firefox || return 1
-  [ "$1" != esr ] || POWERLOADER_FIREFOX=$ff pnpm test:firefox:org
+  setup && "$ff" --version && POWERLOADER_FIREFOX=$ff pnpm test:firefox
 }
 job_firefox-esr()    { job_firefox esr; }
 job_firefox-latest() { job_firefox latest; }
@@ -369,7 +364,7 @@ for j in "${jobs[@]}"; do
     result[$j]=FAIL; failed=1; printf '\033[31mFAIL\033[0m %4ss  %s\n' "${secs[$j]}" "$logs/$j.log"
     tail -n 25 "$logs/$j.log" | sed 's/^/    | /'
   fi
-  [ $keep = 1 ] || [ "$j" = build ] || rm -rf "$w"
+  [ $keep = 1 ] || rm -rf "$w"
 done
 
 if [ $failed = 0 ]; then

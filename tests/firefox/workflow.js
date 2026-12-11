@@ -17,7 +17,8 @@ export async function workflow() {
     }
     // Origins are pre-granted only in the temporary test extension. Native permission prompts
     // need trusted browser input and remain a manual check; no permissions API is mocked here.
-    await saveSettings({ library: { baseUrl: `${config.base}/demo/library/`, branch: 'main' } });
+    // The checks read a case's steps as text; Visualise (the default) has its own check below.
+    await saveSettings({ library: { baseUrl: `${config.base}/demo/library/`, branch: 'main' }, stepsView: 'text' });
     const synced = await syncLibrary();
     assert(synced.ok, synced.error);
     // Connected, the step says so; the welcome closes and the sidebar is as it was.
@@ -134,6 +135,12 @@ export async function workflow() {
     // The step's own row: its name, and the tag beside it (not the open step's body, whose Next names it too).
     const row = () => [...document.querySelectorAll('[data-key="steps-rail"] .step-row')].find((r) => r.querySelector('.step-name')?.textContent.includes('Tell the safeguarding lead'));
     await until(() => /If needed/.test(row()?.textContent), 'If needed while the risk level isn’t set');
+    // Visualise: the case's steps drawn on a canvas, here under the extension's own CSP; then the steps as text again.
+    query('vw-case-tab-visualise').click();
+    await until(() => document.querySelector('[data-key^="vis-canvas-case-"] canvas'), 'the case’s steps drawn as a graph');
+    assert(document.querySelector('[data-key^="vis-node-case-"]'), 'a button for each step, for the keyboard');
+    query('vw-case-tab-text').click();
+    await until(() => row(), 'the steps as text again');
     const id = (await getCase()).id;
     await updateCase(id, (c) => { c.manual.riskLevel = 'Low'; });
     await until(() => /Not needed/.test(row().textContent), 'not needed for Low');

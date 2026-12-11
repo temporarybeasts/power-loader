@@ -12,6 +12,7 @@ Every plan here starts with a status line in the same form. Reviewed 2026-11-26.
 
 ## In progress
 
+- [Visualise: a procedure, a flow and its grounding as a graph](visualise.md). Agreed 2026-12-11 and built on one branch: the Visualise tab in Build and on the Case tab, a procedure's steps, the paths cases took (no values), and the fix for visits counted as grounded by their system's address.
 - [Grounding a procedure one route at a time, a case at a time](per-case-grounding.md). Agreed 2026-12-11, step 1 of 5 built (routes, and pages not visited yet); the demo's *Rent arrears recovery* procedure (8 decisions deep, 9 routes) is built for it (#37).
 - [The site in four parts: home, set up, try it, customise](site-sections.md). Planned 2026-12-03 and being built; the films are re-recorded after it.
 - [Accessibility: WCAG 2.2 AA as the floor, and better where it counts](accessibility.md). Phase 1 (focus, wrapping, errors, targets, forced colours, the sidebar shortcut, the demo pages and the site) is built and merged, not yet published. Phases 2 and 3 need five decisions.

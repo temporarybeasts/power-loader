@@ -59,6 +59,7 @@
         "required": [],
         "draft": null,
         "match": "",
+        "fromSystem": "https://cms.example/cases",
         "step": {
           "text": "Open the case from your work queue",
           "links": []

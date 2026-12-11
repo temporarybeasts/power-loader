@@ -1,7 +1,7 @@
 name: aquarium
 
 # aquarium's own checks (vendor/aquarium, the agent harness bundled into the extension), run when it changes.
-# The bundle itself is checked by CI's build job (pnpm check:vendor) and linted by lint-ext.
+# The bundle itself is checked and linted by CI's build job (pnpm check:vendor, pnpm check:lint).
 on:
   pull_request:
     paths:

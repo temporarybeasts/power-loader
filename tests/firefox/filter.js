@@ -17,6 +17,7 @@ async function read(tab) {
         cells: [...document.querySelectorAll('td')].map((td) => td.textContent).join('|'),
         phone: phone?.value, phoneShown: phone ? getComputedStyle(phone).color !== 'rgba(0, 0, 0, 0)' : null,
         filter: document.documentElement.getAttribute('data-powerloader-filter'),
+        old: document.documentElement.hasAttribute('data-powerloader-test-old'),
       };
     },
   });
@@ -44,8 +45,10 @@ export async function filter() {
   await test('Real-time filter: placeholders once read, from the first moment of a new page, then made-up details', async () => {
     await saveSettings({ privacy: { ...was, useModel: false } });
     await until(async () => (await read(tab)).cells.includes('[NI number 1]'), 'the page is shown with placeholders', 20000);
+    // Marked first: tabs.reload can return before the reload starts, and the old page is already filtered.
+    await browser.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.documentElement.setAttribute('data-powerloader-test-old', '') });
     await browser.tabs.reload(tab.id);
-    const page = await until(async () => { const p = await read(tab).catch(() => null); return p?.cells.includes('[NI number 1]') && p; }, 'a page loaded afresh is filtered by the registered script', 20000);
+    const page = await until(async () => { const p = await read(tab).catch(() => null); return p && !p.old && p.cells.includes('[NI number 1]') && p; }, 'a page loaded afresh is filtered by the registered script', 20000);
     assert(!page.cells.includes(NI), 'The NI number isn’t on the page');
     equal(page.phone, '07700 900123', 'The form still holds the real phone number');
     equal(page.phoneShown, false, 'covered, because it is personal data');

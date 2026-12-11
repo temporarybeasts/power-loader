@@ -30,7 +30,7 @@ Object.assign(globalThis, { window, document: doc, DOMParser: window.DOMParser, 
 globalThis.CSS = window.CSS?.escape ? window.CSS : { escape: (s) => String(s).replace(/[^\w-]/g, (ch) => `\\${ch}`) };
 const events = () => ({ listeners: [], addListener(fn) { this.listeners.push(fn); }, removeListener() {} });
 const changed = events();
-const local = { library: { current: set.commit, sets: { [set.commit]: set } }, settings: { welcomed: '2026-11-24T09:00:00.000Z', mode: 'build' }, flows: [] };
+const local = { library: { current: set.commit, sets: { [set.commit]: set } }, settings: { welcomed: '2026-11-24T09:00:00.000Z', stepsView: 'text', mode: 'build' }, flows: [] };
 const session = {};
 const area = (data, name) => ({
   get: async (keys) => structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in data).map((k) => [k, data[k]]))),
@@ -125,7 +125,8 @@ test('search: every word, over steps, answers and values, ignoring case; nothing
 });
 
 test('there is no control that makes or edits a procedure, on the tab or in a procedure', async () => {
-  const controls = () => all('main button, main input, main select, main textarea, main [contenteditable]');
+  // A step's button on Visualise's graph only chooses it, and says the procedure's words: not a control that writes.
+  const controls = () => all('main button, main input, main select, main textarea, main [contenteditable]').filter((el) => !el.closest('.vis'));
   const check = () => {
     for (const el of controls()) {
       assert.ok(!['TEXTAREA', 'SELECT'].includes(el.tagName) && !el.hasAttribute('contenteditable'), `nothing to write a procedure in: ${el.outerHTML.slice(0, 80)}`);

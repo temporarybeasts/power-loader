@@ -4,7 +4,7 @@
 // bundle is rebuilt from vendor/aquarium and must be byte-for-byte the packaged one (tools/aquarium-bundle.mjs).
 // On a working copy that catches vendor/aquarium changed since the last `pnpm vendor`. In CI, extension/vendor/
 // was just written by `pnpm vendor` on the same machine, so it only shows the bundle comes out the same twice.
-// Reproducibility is the reproducible job's check: the package rebuilt from the source archive (as AMO's
+// Reproducibility is CI's build job's last check: the package rebuilt from the source archive (as AMO's
 // reviewers do, aquarium.js bundled again from the archive's vendor/aquarium) must be identical.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';

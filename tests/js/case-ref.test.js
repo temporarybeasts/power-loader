@@ -138,7 +138,7 @@ const events = () => ({ listeners: [], addListener(fn) { this.listeners.push(fn)
 const changed = events();
 const E = globalThis.PowerLoaderExtract;
 const pageDoc = (url) => new JSDOM(read(`demo/${url.split('/demo/')[1].split(/[?#]/)[0]}`), { url }).window.document;
-const local = { settings: { welcomed: '2026-11-24T09:00:00.000Z' }, flows: [makeDemoFlow(lib, DEMO_FLOWS.find((f) => f.name === 'Rent support review'))] };
+const local = { settings: { welcomed: '2026-11-24T09:00:00.000Z', stepsView: 'text' }, flows: [makeDemoFlow(lib, DEMO_FLOWS.find((f) => f.name === 'Rent support review'))] };
 const session = {};
 const area = (data, name) => ({
   get: async (keys) => structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in data).map((k) => [k, data[k]]))),

@@ -145,3 +145,18 @@ details.section > summary > .spacer { flex: 1; }
 details.section > .section-body { display: flex; flex-direction: column; gap: 10px; padding: 0 12px 12px 29px; }
 details.section > .section-body h3 { font-size: 19px; margin: 4px 0 0; }
 .with-info { display: flex; align-items: center; gap: 6px; }
+
+/* Visualise (ui/visualise.js): the graph's window, its tools and its legend. */
+.vis-canvas { height: 340px; width: 100%; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); overflow: hidden; }
+.vis-canvas.tall { height: 72vh; }
+.vis-tools { align-items: center; flex-wrap: wrap; }
+.vis-legend { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; font-size: 16px; color: var(--muted); }
+.vis-key::before { content: ''; display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 3px; border: 1.5px solid var(--border); background: var(--panel); }
+.vis-key.s-grounded::before, .vis-key.s-done::before { border-color: var(--ok); background: var(--ok-soft); }
+.vis-key.s-notVisited::before, .vis-key.s-todo::before { border-style: dashed; background: var(--surface); }
+.vis-key.s-problem::before { border-color: var(--danger); border-width: 2px; }
+.vis-key.current::before { border-color: var(--accent); border-width: 3px; }
+.vis-key.s-byHand::before { border-color: var(--amber); border-style: dashed; border-width: 2px; }
+.vis-key.s-notNeeded::before { opacity: 0.4; }
+.vis-key.s-warn::before { border-color: var(--amber); border-width: 2px; }
+.vis-switch { margin: 2px 0; }

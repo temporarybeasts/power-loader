@@ -433,8 +433,9 @@ test('the case shows its steps: the link waits for the case reference, then open
 test('Build: a page in view that isn’t in the flow is added as any of the three kinds; arriving on one in the flow opens it', async () => {
   byKey('mode-build').click();
   await until(() => doc.querySelector('.sb-head.mode-build'), 'Build');
-  // No library and nothing imported: the procedures' tab is Procedures.
-  assert.deepEqual([...doc.querySelectorAll('[role=tab]')].map((t) => t.textContent), ['Flows', 'Templates', 'Procedures']);
+  // No library and nothing imported: the procedures' tab is Procedures. The open flow has its Flow builder and
+  // Visualise tabs (no ✦ Assistant: it isn't made from a procedure).
+  assert.deepEqual([...doc.querySelectorAll('[role=tab]')].map((t) => t.textContent), ['Flows', 'Templates', 'Procedures', 'Flow builder', 'Visualise']);
   // The tab is on the rent account, a page of the open flow: Build opens it in its editor.
   await until(() => byKey('fl-step-of') && byKey('fl-page-name')?.value === inp().name, 'the page in view, in its editor');
   assert.match(byKey('fl-step-of').textContent, /^Step \d of Renamed$/);

@@ -15,7 +15,7 @@ import { leaksIn } from '../drafts.js';
 import { ROLES, keysOf, pageOf, renamePage, testCurrent, validateFlow } from '../flows.js';
 import { canonical } from '../hash.js';
 import { CHARS_PER_TOKEN, donePages, meteredFetch, trimReads } from './context.js';
-import { flattenSteps, groupOf, useSystemAddress } from '../procedures.js';
+import { addressFromSystem, confirmVisits, flattenSteps, groupOf, useSystemAddress } from '../procedures.js';
 import { createLedger, checkRequest, placeholdersIn, Refused } from './ledger.js';
 import { LEVEL_WORD, addressShape, procedureText, libraryFiles } from './view.js';
 import { INDEX, changesOf, flowFiles, flowIndex, flowPathOf, pagePath, pageValues, routeMark, twinOf } from './flowfiles.js';
@@ -147,9 +147,13 @@ export function createSession({ bundle, host, flowId, systemPrompt, resumed = fa
     route: route ? { answers: (Array.isArray(route.answers) ? route.answers : []).filter((a) => isObj(a) && typeof a.field === 'string' && typeof a.value === 'string').map((a) => ({ field: a.field, value: a.value })), caseId: route.caseId || null } : null,
     locked: new Set(),
   };
-  const lockable = (p) => (p.role === 'guide' ? !!p.url : ['input', 'output'].includes(p.role) && !!(p.draft && testCurrent(p.draft) && p.draft.tested?.ok));
+  const lockable = (p) => (p.role === 'guide' ? !!p.url && !addressFromSystem(p) : ['input', 'output'].includes(p.role) && !!(p.draft && testCurrent(p.draft) && p.draft.tested?.ok));
   // A case open that isn't the one this conversation grounds a route with (caseOpen() gives its id, or true).
   const otherCaseOpen = async () => { const open = await host.caseOpen?.(); return !!open && !(grounding.route?.caseId && open === grounding.route.caseId); };
+  // Pages to visit on this case's route, given only their system's address: the case goes through them, so the
+  // address is theirs (docs/plans/visualise.md). Each change confirms them, as the route grows. With no case, only
+  // those every case goes through: under no decision.
+  const confirmRoute = (f) => confirmVisits(f, f.pages.filter((p) => routeMark(f, p, { route: grounding.route || { answers: [] } })?.mark === 'on').map((p) => p.id));
   const lockedWhy = (id) => `${tag(id)} is made and tested for an earlier route, so it is locked: leave it as it is`;
   let scrub = (t) => t;
   let procedureSent = '';
@@ -241,6 +245,7 @@ export function createSession({ bundle, host, flowId, systemPrompt, resumed = fa
     await host.updateFlow((f) => {
       before = structuredClone(f);
       said = fn(f);
+      confirmRoute(f);
       // A locked page, and the fields bound to it, stay as they were: the change is refused whole.
       for (const id of grounding.locked) {
         if (canonical(pageOf(before, id) || null) !== canonical(pageOf(f, id) || null)) throw new Refusal(lockedWhy(id));
@@ -592,6 +597,7 @@ export function createSession({ bundle, host, flowId, systemPrompt, resumed = fa
     if (!value) throw new Refusal(reply ? 'The person’s answer isn’t one of the decision’s answers' : 'The person didn’t answer');
     grounding.route.answers.push({ field: key, value });
     await host.setCaseValue?.(key, value);
+    await host.updateFlow((fl) => { confirmRoute(fl); });
     const now = await host.flow();
     const on = now.pages.filter((p) => ['on', 'if'].includes(routeMark(now, p, grounding)?.mark) && !grounding.locked.has(p.id)).map((p) => tag(p.id));
     return `The case answers “${value}” for ${tag(key)}${grounding.route.caseId ? ', put into the case' : ''}. Pages on this route not locked now: ${on.join(', ') || 'none'}.`;

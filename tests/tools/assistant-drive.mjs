@@ -497,7 +497,7 @@ async function runCase(s, flow, report) {
     // The email the scenario means: the one that names every value it should have (a flow may have more than one).
     const emails = flow.pages.filter((p) => p.role === 'email');
     const page = emails.find((p) => c.email.has.every((k) => Object.values(p.email || {}).some((t) => String(t).includes(`{${k}}`)))) || emails[0];
-    if (page) { await cmd({ op: 'click', key: `step-go-${page.id}` }).catch(() => {}); await sleep(800); }
+    if (page) { await stepsAsText(); await cmd({ op: 'click', key: `step-go-${page.id}` }).catch(() => {}); await sleep(800); }
     const e = await cmd({ op: 'email' });
     if (!e) { report.case.push({ url: 'Email', ok: false, said: 'the email step isn’t shown' }); report.problems.push('Case: the email step isn’t shown'); }
     else {
@@ -579,6 +579,7 @@ const urlMatches = (page, u) => [page?.draft?.profile?.match].flat().filter(Bool
 async function walk(flow, c, { clip = false, alone = false } = {}) {
   const out = { byHand: null, clips: [], decided: [], steps: 0 };
   let opened = null;
+  await stepsAsText();
   for (let i = 0; i < 90; i++) {
     const { step } = await openNow(flow);
     if (!step) return out;
@@ -640,6 +641,12 @@ async function walk(flow, c, { clip = false, alone = false } = {}) {
 }
 
 // The first-run welcome, over everything while it shows: Get started.
+// The Case tab shows a case's steps visualised first; the driver opens them from the list, as Steps as text shows it.
+async function stepsAsText() {
+  const keys = ((await look({ app: true })).controls || []).map((x) => x.key);
+  if (keys.includes('vw-case-tab-text') && !keys.some((k) => k?.startsWith('step-go-'))) { await cmd({ op: 'click', key: 'vw-case-tab-text' }); await sleep(500); }
+}
+
 async function welcomed() {
   const l = await look();
   if (!l.dialogs.some((d) => /Welcome to Power Loader/.test(d.text))) return;

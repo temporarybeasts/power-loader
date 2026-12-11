@@ -110,7 +110,7 @@ test('what the assistant would read is drawn over the page, values covered by th
   await assert.rejects(a.ask({ type: 'powerloader:previewShow', id: 'p1', text: `${text}!`, spans }), /The page changed since it was read/);
   const out = await a.ask({ type: 'powerloader:previewShow', id: 'p1', text, spans });
   assert.deepEqual(out, { shown: 3, tint: 'highlight' });
-  await new Promise((r) => setTimeout(r, 20));
+  await eventually(() => assert.ok([...a.layer().querySelectorAll('.cover')].every((c) => c.classList.contains('on'))));
   assert.equal(a.doc.body.innerHTML, before, 'the page’s own DOM is unchanged');
   assert.ok(a.registry.get('powerloader-read').size > 10, 'its text tinted by a highlight');
   assert.match(a.doc.getElementById('powerloader-preview-style').textContent, /::highlight\(powerloader-read\)/);
@@ -133,8 +133,7 @@ test('what the assistant would read is drawn over the page, values covered by th
   // Switched in the sidebar: drawn again.
   assert.equal(await a.ask({ type: 'powerloader:previewUpdate', id: 'other', spans }), false, 'another look’s update is ignored');
   assert.equal(await a.ask({ type: 'powerloader:previewUpdate', id: 'p1', spans: spans.map((x) => ({ ...x, redact: x.key === 'k-nino' ? true : x.redact, label: x.key === 'k-nino' ? 'NI number 1' : x.label })) }), true);
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual([...layer.querySelectorAll('.cover b')].map((b) => b.textContent), ['Name 1', 'NI number 1', '[Email 1]']);
+  await eventually(() => assert.deepEqual([...layer.querySelectorAll('.cover b')].map((b) => b.textContent), ['Name 1', 'NI number 1', '[Email 1]']));
   assert.equal(layer.querySelectorAll('.plain').length, 0);
   assert.equal(await a.ask({ type: 'powerloader:previewFocus', id: 'p1', key: 'k-nino' }), true);
   // Let in: the page as it was, the tint and its style gone.
@@ -152,13 +151,11 @@ test('a look on a page that changes: said to the sidebar; a page that moves to a
   assert.equal(out.tint, 'boxes', 'no highlights here: the tint drawn as boxes');
   assert.ok(a.layer().querySelectorAll('.read').length > 10);
   a.doc.querySelector('h1').textContent = 'Someone else';
-  await new Promise((r) => setTimeout(r, 350));
   const sent = () => JSON.parse(JSON.stringify(a.sent));
-  assert.deepEqual(sent(), [{ type: 'powerloader:previewChanged', id: 'p2' }]);
+  await eventually(() => assert.deepEqual(sent(), [{ type: 'powerloader:previewChanged', id: 'p2' }]));
   assert.match(a.layer().querySelector('.banner').textContent, /This page changed after it was read/);
   a.w.history.pushState({}, '', '/demo/finance/ledger.html');
-  await new Promise((r) => setTimeout(r, 450));
-  assert.deepEqual(sent().at(-1), { type: 'powerloader:previewChanged', id: 'p2', gone: true });
+  await eventually(() => assert.deepEqual(sent().at(-1), { type: 'powerloader:previewChanged', id: 'p2', gone: true }));
   assert.equal(a.doc.querySelector('powerloader-preview'), null);
 });
 

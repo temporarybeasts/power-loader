@@ -18,6 +18,9 @@ vendored file with its npm release and SHA-256:
   tesseract.js-core         5.1.1  Apache-2.0
   @tesseract.js-data/eng    1.0.0  MIT  (Tesseract English traineddata, Apache-2.0 upstream)
   preact                    11.2.0 MIT
+  cytoscape                 3.35.0 MIT
+  cytoscape-dagre           4.1.0  MIT  (bundles @dagrejs/dagre and @dagrejs/graphlib, MIT; their licence is
+                                         vendor/licenses/dagre-LICENSE.txt)
 
 Model weights are not part of the repository or the extension: the extension downloads them on request,
 at pinned revisions with SHA-256 checks (see extension/lib/model-fetch.js).

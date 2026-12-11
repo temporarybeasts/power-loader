@@ -243,10 +243,11 @@ The owner's answers, 2026-12-11:
     (`stepForPage()` now takes, with a case, the first not done).
   - It also clipped with the first step's template (the page now takes the open step's).
 
-  Open: a system's address, once given, is set on every page drafted for that system with none
-  (`useSystemAddress()`, from before routes). So pages to visit on routes no case took count as made, and a route
-  made only of such visits is recorded as grounded (in this run `r5=No`, `r5=Yes>r8=No`,
-  `r5=Yes>r8=Yes>r12=No`). In a run, such a step opens the system's start page with the procedure's words.
+  Fixed in `visualise.md` (2026-12-11): a system's address, once given, is set on every page drafted for that
+  system with none (`useSystemAddress()`, and drafting with a known address). So pages to visit on routes no case
+  took counted as made, and a route made only of such visits was recorded as grounded (in this run `r5=No`,
+  `r5=Yes>r8=No`, `r5=Yes>r8=Yes>r12=No`). Such a page now keeps the address as `fromSystem` too, and isn't
+  grounded until a grounding session's route goes through it, or the address is set on the page itself.
 
 ## Order of work
 

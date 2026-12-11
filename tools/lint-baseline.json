@@ -1,5 +1,10 @@
 [
   {
+    "finding": "DANGEROUS_EVAL vendor/cytoscape/cytoscape.esm.min.mjs",
+    "count": 1,
+    "reason": "lodash's global lookup bundled in Cytoscape.js: Function(\"return this\")() runs only where neither global nor self exists. Extension pages have self, and the extension's CSP forbids eval in any case."
+  },
+  {
     "finding": "DANGEROUS_EVAL vendor/ort-wasm-simd-threaded.asyncify.mjs",
     "count": 1
   },

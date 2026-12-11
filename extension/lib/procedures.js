@@ -453,10 +453,11 @@ const valueField = (v, how = new Set(), library = {}) => {
 
 // A page as drafting makes it: no template, no instructions yet, marked as drafted.
 const blankPage = (role, name, id, url) => ({
-  id, role, name, url, required: [], draft: null, ...(role === 'guide' ? { match: '' } : {}),
+  id, role, name, url, required: [], draft: null, ...(role === 'guide' ? { match: '', ...(url ? { fromSystem: url } : {}) } : {}),
   ...(role === 'email' ? { email: { to: '', cc: '', subject: '', body: '' } } : {}), step: { text: '', links: [] }, procedure: [], drafted: true,
 });
-// The address this computer has for a page's system, for the roles that have one.
+// The address this computer has for a page's system, for the roles that have one. A page to visit keeps it as
+// fromSystem too: it isn't grounded until a case goes through it (addressFromSystem()).
 const addressFor = (role, system, systems) => (['guide', 'input', 'output'].includes(role) && system && Object.hasOwn(systems, system) && typeof systems[system] === 'string' ? systems[system] : '');
 
 /**
@@ -907,7 +908,9 @@ export function setNotNeeded(flow, stepId, on) {
 
 /**
  * A system's address, set on this computer: each page of the flow drafted for that system (its first step on a
- * system names it) that has no address gets it. Returns the ids of the pages set.
+ * system names it) that has no address gets it. Returns the ids of the pages set. A page to visit given it this way
+ * keeps it as fromSystem too: it opens the system's start, not the page itself, so it isn't grounded until a case
+ * goes through it (confirmVisits()) or the address is set on the page itself (docs/plans/visualise.md).
  */
 export function useSystemAddress(flow, systemId, address) {
   const doc = flow.procedure?.doc;
@@ -917,9 +920,30 @@ export function useSystemAddress(flow, systemId, address) {
   for (const p of flow.pages) {
     if (!['guide', 'input', 'output'].includes(p.role) || p.url || !Array.isArray(p.procedure)) continue;
     const first = p.procedure.map((sid) => steps.get(sid)).find((s) => s && onSystem(s));
-    if (first?.system === systemId) { p.url = address; set.push(p.id); }
+    if (first?.system === systemId) {
+      p.url = address;
+      if (p.role === 'guide') p.fromSystem = address;
+      set.push(p.id);
+    }
   }
   return set;
+}
+
+/** Is a page's address only its system's start, given by useSystemAddress() and not yet gone through by a case? */
+export const addressFromSystem = (p) => p?.role === 'guide' && !!p.url && p.fromSystem === p.url;
+
+/**
+ * A case has gone through these pages to visit (a route grounded with it): their system's address is theirs now.
+ * Returns the ids of the pages confirmed.
+ */
+export function confirmVisits(flow, pageIds) {
+  const out = [];
+  for (const p of flow.pages) {
+    if (!pageIds.includes(p.id) || !('fromSystem' in p)) continue;
+    if (addressFromSystem(p)) out.push(p.id);
+    delete p.fromSystem;
+  }
+  return out;
 }
 
 // Text for comparing: the same whatever order an object's keys were written in.

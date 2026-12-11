@@ -16,6 +16,7 @@ import { importProcedures, removeProcedure, setProcedureSystem, updateFlow, upda
 import { libraryFlows, openFlowAt } from './flows.js';
 import { assistantButton, assistantNotes, assistantWhyNot, startAssistant } from './assistant.js';
 import { Button, Paragraph } from '../ui/components.js';
+import { asText, procedureVisual, viewSwitch } from './visualise.js';
 
 export const procUi = {
   open: null, // the procedure open on the tab: { from: 'library' | 'file', id }
@@ -396,7 +397,7 @@ function detail(context, item) {
       src ? Paragraph({ 'data-key': 'proc-source' }, 'Written procedure: ', url ? h('code', { style: 'overflow-wrap:anywhere' }, url) : null,
         typeof src.updated === 'string' && src.updated ? `${url ? ', ' : ''}updated ${src.updated}` : '',
         url ? [' ', Button({ icon: 'external', variant: 'link', size: 's', 'data-key': 'proc-source-go', onclick: () => act.openUrl(url) }, 'Open it in this tab')] : null) : null),
-    h('div', { class: 'card stack', 'data-key': 'proc-steps' }, h('h4', {}, 'Steps'), stepsList(doc)),
+    h('div', { class: 'card stack', 'data-key': 'proc-steps' }, h('h4', {}, 'Steps'), viewSwitch(context, 'proc'), asText(context) ? stepsList(doc) : procedureVisual(context, doc, `${item.from}-${item.id}`)),
     h('div', { class: 'card stack', 'data-key': 'proc-values' }, h('h4', {}, `Values · ${values.length}`),
       values.length ? h('ul', { class: 'plain stack', style: 'gap:4px' }, values.map((v) => h('li', {}, h('b', {}, v.name), h('span', { class: 'muted' }, ` · ${v.id}${v.type ? ` · ${v.type}` : ''}`),
         typeof v.note === 'string' && v.note ? h('span', { class: 'muted' }, ` · ${v.note}`) : null)))

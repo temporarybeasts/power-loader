@@ -33,6 +33,7 @@ extension/
   lib/calc.js, timeline.js the Standard tools; lib/reader/ reads PDFs and pictures on this computer
   lib/journey.js           a flow's steps (templated links) and timelines in a case: steps.json, timelines.json
   lib/procedures.js        procedures: the format and its checks, search, drafting a flow by rule, where each step went
+  lib/visualise.js         Visualise: a procedure, a flow or a case's steps as a graph; a case's path, with no values (ui/visualise.js draws it)
   lib/assistant/     the assistant: its tools, the ledger and the check on every request, its notes
   lib/extract.js           the extraction DSL engine (frozen conformance fixtures)
   lib/json-dom.js          JSON responses as a synthetic document extract.js reads (strict parser, limits, quotes)

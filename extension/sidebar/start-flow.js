@@ -17,6 +17,7 @@ import { DESCRIPTION_CHARS } from '../lib/ai/tasks.js';
 import { runAi } from './privacy.js';
 import { assistantWhyNot } from './assistant.js';
 import { makeFlowFrom, proceduresHere, stepsList } from './procedures.js';
+import { asText, procedureVisual, viewSwitch } from './visualise.js';
 import { makeFlowFromForm, startNewFlow } from './flows.js';
 import { Button, Paragraph, Section, Tag } from '../ui/components.js';
 
@@ -252,6 +253,13 @@ async function describe(context) {
   await runAi(ai, 'procedure', { name, description }, async (out) => { review(context, out, { description }); });
 }
 
+// The drafted steps in the dialog: visualised, or as text, as the person chooses everywhere. The dialog draws
+// itself, so a choice made here (the switch, a step on the graph) redraws the dialog.
+function reviewSteps(context, dlg, doc) {
+  const here = { ...context, act: { ...context.act, render: () => dlg.refresh() } };
+  return [viewSwitch(here, 'review'), asText(here) ? stepsList(doc) : procedureVisual(here, doc, 'review')];
+}
+
 // The steps the AI drafted, for the person to check. Used, the flow is drafted from them by rule and the assistant
 // starts; the flow's guidance is their own description. An answer that can't be used never is.
 function review(context, out, { description }) {
@@ -272,7 +280,7 @@ function review(context, out, { description }) {
       Paragraph({}, `The assistant drafted ${plural(count, 'step')} from your description${doc.systems?.length ? `, on ${doc.systems.map((s) => s.name).join(', ')}` : ''}. Check they’re right: the flow’s pages are drafted from them.`),
       notes ? Paragraph({ muted: true, 'data-key': 'fl-start-notes' }, `The assistant noted: ${notes}`) : null,
       warnings.length ? h('details', { 'data-key': 'fl-start-warnings' }, h('summary', {}, plural(warnings.length, 'warning')), h('ul', {}, warnings.slice(0, 20).map((w) => h('li', {}, w)))) : null,
-      h('div', { class: 'stack', 'data-key': 'fl-start-steps' }, stepsList(doc)),
+      h('div', { class: 'stack', 'data-key': 'fl-start-steps' }, reviewSteps(context, dlg, doc)),
       h('div', { class: 'actions' },
         Button({ 'data-key': 'fl-start-review-edit', onclick: () => { dlg.close(); announce('Nothing was made. Change the description and send it again.'); focusKey('fl-start-describe'); } }, 'Change the description'),
         Button({

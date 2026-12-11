@@ -41,6 +41,14 @@ key is listed, with its default, on [How it works](https://powerloader.surprisin
   that matches. It takes `gateway.baseUrl`, `gateway.model` (names, with `*` as a wildcard), `library.baseUrl`,
   and the `filesUrl` and `baseUrl` of `privacyModel` and `assistModel`. Patterns are the site-rule patterns.
   Each request is checked against them when it is sent, so a value saved before the build is never used.
+- **`policy.library.host`** says how the commit to sync is found. A library on your own GitLab (a raw-file
+  address, `…/group/project/-/raw/{ref}/`) is read through GitLab's API: Power Loader asks
+  `https://<gitlab>/api/v4/projects/<group%2Fproject>/repository/branches/<branch>` for the branch's newest commit,
+  then reads `library.json` and every file at it, with the same sign-in. That request is checked against
+  `allowed.library.baseUrl` as the library's own address, so a pattern for the project's folder covers it. `auto`
+  (the default) picks GitLab from the address; `files` reads any other web server, by the commit `library.json`
+  names or, without `{ref}` in the address, by its files' hashes. GitLab served from a folder
+  (`https://host/gitlab/…`) isn't supported yet.
 - **`policy.gateway.enabled: false`** turns the remote AI off and locks it off.
 - **`policy.gateway.api`** fixes how the assistant (✦ Assistant) calls the gateway: `openai-completions` (chat
   completions) or `anthropic-messages` (the Anthropic Messages API, at the same `/v1` address: `…/v1/messages`).

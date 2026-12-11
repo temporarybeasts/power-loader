@@ -53,10 +53,13 @@ test('the library: every file address is checked, a saved address outside the pa
   browserWith({ settings: { library: { baseUrl: 'https://gitlab.example.gov.uk/other-team/lib/-/raw/{ref}/' } } });
   await getPolicy({ fresh: true });
   const requests = [];
+  const head = 'c0ffee1234567890abcdef1234567890abcdef12';
   const fetchFn = async (url) => {
     requests.push(url);
-    const path = /\/raw\/[^/]+\/(.+)$/.exec(new URL(url).pathname)[1];
-    const body = path === 'library.json' ? Buffer.from(JSON.stringify(manifest)) : demo(path);
+    // GitLab's API, for the branch's head, then the files at it.
+    const api = /\/repository\/branches\/main$/.test(new URL(url).pathname);
+    const path = api ? null : /\/raw\/[^/]+\/(.+)$/.exec(new URL(url).pathname)[1];
+    const body = api ? Buffer.from(JSON.stringify({ commit: { id: head, title: 't' } })) : path === 'library.json' ? Buffer.from(JSON.stringify(manifest)) : demo(path);
     return { ok: true, status: 200, url, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) };
   };
   const cfg = await libraryConfig();
@@ -64,8 +67,10 @@ test('the library: every file address is checked, a saved address outside the pa
   await assert.rejects(fetchLibrary(cfg, { fetchFn }), /doesn’t allow this address for the forms library/);
   assert.equal(requests.length, 0, 'nothing was requested');
   const set = await fetchLibrary({ ...cfg, baseUrl: 'https://gitlab.example.gov.uk/casework/team-a/-/raw/{ref}/' }, { fetchFn });
-  assert.equal(set.commit, manifest.commit);
-  assert.ok(requests.every((u) => u.startsWith('https://gitlab.example.gov.uk/casework/team-a/')));
+  assert.equal(set.commit, head.slice(0, 8));
+  // GitLab's API is on the same host, outside the pattern: it is checked as the library's own address.
+  assert.equal(requests[0], 'https://gitlab.example.gov.uk/api/v4/projects/casework%2Fteam-a/repository/branches/main');
+  assert.ok(requests.slice(1).every((u) => u.startsWith(`https://gitlab.example.gov.uk/casework/team-a/-/raw/${head}/`)));
 });
 
 test('the model: a file outside the pattern, or a redirect outside it, is refused', async () => {

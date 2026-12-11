@@ -10,7 +10,7 @@ import { createSession } from '../../extension/lib/assistant/session.js';
 import { scriptedGateway } from '../tools/fake-gateway.mjs';
 import { bundle, makeHost, PROMPT, draftOf, call, fieldWrite, pageWrite } from './helpers/assistant.js';
 import { pageOf, routesOfFlow } from '../../extension/lib/flows.js';
-import { flattenSteps } from '../../extension/lib/procedures.js';
+import { addressFromSystem, flattenSteps, onRoute, routesOf, useSystemAddress } from '../../extension/lib/procedures.js';
 import { canonical } from '../../extension/lib/hash.js';
 
 globalThis.fetch = () => { throw new Error('globalThis.fetch was used, not the assistant’s fetch'); };
@@ -84,6 +84,29 @@ test('a route to ground: said at the start, pages marked, locks on what earlier 
   assert.match(told(gw, 7), /p-r24e [^\\]* · another route, not grounded/);
   assert.match(told(gw, 7), /p-r18e [^\\]* · on this route/);
   assert.equal(host.asked.length, 1, 'the person was asked once');
+});
+
+test('visits given only their system’s address aren’t locked, and those on the case’s route are confirmed as it is answered', async () => {
+  const flow = draftOf(ARREARS, { cm: CM });
+  for (const sy of ARREARS.systems) useSystemAddress(flow, sy.id, `http://localhost:8787/demo/${sy.id}/`);
+  const waiting = flow.pages.filter((p) => addressFromSystem(p)).map((p) => p.id);
+  assert.ok(waiting.length > 3);
+  const [k5, k8, k12, k17] = ['r5', 'r8', 'r12', 'r17'].map((st) => fieldOf(flow, st));
+  const gw = scriptedGateway([{ calls: [call('ask_user', { question: 'Universal Credit?', decision: k17 })] }, { calls: [call('read_file', { file_path: '/flow/flow.md' })] }, { text: 'Done.' }]);
+  const host = makeHost({ api: 'openai-completions', gateway: gw.fetch, flow, systems: { cm: CM }, answers: [{ chosen: ['No'] }] });
+  host.caseOpen = async () => 'case-1';
+  host.setCaseValue = async () => {};
+  const route = { caseId: 'case-1', answers: [[k5, 'Yes'], [k8, 'Yes'], [k12, 'Yes']].map(([field, value]) => ({ field, value })) };
+  assert.equal((await createSession({ bundle, host, flowId: flow.id, systemPrompt: PROMPT, route }).start()).ok, true);
+  const start = host.previews.find((x) => x.purpose === 'assistant-start').parts.find((x) => x.id === 'draft').text;
+  assert.ok(!/· grounded for an earlier route: locked/.test(start), 'no visit is locked by its system’s address alone');
+  // The route as answered: trunk and the pages under Yes, Yes, Yes, No. A page needing a later answer, or another one, waits.
+  const path = routesOf(ARREARS, flow).find((r) => r.length === 4 && r[3].answer === 'No' && r[3].step === 'r17');
+  const decisions = new Set(routesOf(ARREARS, flow).flat().map((x) => x.field));
+  const on = new Set(flow.pages.filter((p) => onRoute(p, path, decisions)).map((p) => p.id));
+  const still = host.flowNow.pages.filter((p) => addressFromSystem(p)).map((p) => p.id);
+  assert.deepEqual(still, waiting.filter((id) => !on.has(id)));
+  assert.ok(still.length < waiting.length, 'some were confirmed');
 });
 
 test('without a route, no decision to ask; with no case for it, a case being open still stops the assistant', async () => {

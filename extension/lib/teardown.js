@@ -36,15 +36,21 @@ export async function completeTeardown() {
   await browser.runtime.sendMessage({ type: CASE_ENDED, caseId: teardown.caseId }).catch(() => {});
   // 4. Archive and delete in one commit.
   const coarse = !!(await getPolicy().catch(() => null))?.values.activityLog.coarseTimestamps;
-  const receipt = await mutateStorage(({ case: c, processLog = [], teardown: t }) => {
+  // The path the case took through its flow, kept with its log (lib/visualise.js): loaded here, not at the top,
+  // as the library's modules are large and the background loads this one.
+  const [{ indexLibrary }, { pathOf }, { stepStatus }] = await Promise.all([import('./library.js'), import('./visualise.js'), import('./journey.js')]);
+  const receipt = await mutateStorage(({ case: c, processLog = [], teardown: t, library }) => {
     if (!t) return { result: null };
     if (!c || c.id !== t.caseId) return { patch: { case: null }, result: t.receipt || { outcome: t.outcome, at: new Date().toISOString(), counts: null } };
     const at = new Date().toISOString();
     logEvent(c, ENDED_EVENT[t.outcome] || 'discard_case', { at });
     // A case left without use: the receipt says after how long, as it was set then.
     const r = { outcome: t.outcome, at, counts: counts(c), ...(t.hours ? { hours: t.hours } : {}) };
-    return { patch: { case: null, processLog: [...processLog, archiveLog(c, t.outcome, at, { coarse })], teardown: { ...t, receipt: r } }, result: r };
-  }, ['case', 'processLog', 'teardown']);
+    const kept = archiveLog(c, t.outcome, at, { coarse });
+    const path = caseFlowPath(c, library, { indexLibrary, pathOf, stepStatus });
+    if (path) kept.path = path;
+    return { patch: { case: null, processLog: [...processLog, kept], teardown: { ...t, receipt: r } }, result: r };
+  }, ['case', 'processLog', 'teardown', 'library']);
   // Keep the durable checkpoint if transient deletion fails; recovery must retry it too.
   await browser.storage.session?.remove(CASE_SESSION_KEYS);
   // 5. The receipt stays until the next case starts.
@@ -56,6 +62,20 @@ export async function completeTeardown() {
  * Is the open case deleted when Firefox closes? policy workstation.clearCaseOnClose, when the organisation set
  * it (locked, either way); otherwise the caseworker's Settings; otherwise on.
  */
+// A flow's case: its path through the flow, or null for a case not started from a flow, or whose library version
+// is gone. A path that can't be worked out is left out, never a reason the case isn't deleted.
+function caseFlowPath(c, library, { indexLibrary, pathOf, stepStatus }) {
+  if (!c.library?.flow) return null;
+  try {
+    const set = library?.sets?.[c.library.commit];
+    if (!set) return null;
+    const lib = indexLibrary(set);
+    return pathOf(c, lib, (s) => stepStatus(c, s, lib), { grounding: !!c.grounding });
+  } catch {
+    return null;
+  }
+}
+
 export function clearsOnClose(policy, settings) {
   const locked = policy?.locked instanceof Set && policy.locked.has('workstation.clearCaseOnClose');
   const p = policy?.values?.workstation?.clearCaseOnClose;

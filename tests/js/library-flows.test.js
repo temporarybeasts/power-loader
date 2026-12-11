@@ -51,7 +51,7 @@ Object.assign(globalThis, { window, document: doc, DOMParser: window.DOMParser, 
 globalThis.CSS = window.CSS?.escape ? window.CSS : { escape: (s) => String(s).replace(/[^\w-]/g, (ch) => `\\${ch}`) };
 const events = () => ({ listeners: [], addListener(fn) { this.listeners.push(fn); }, removeListener() {} });
 const changed = events();
-const local = { library: { current: set.commit, sets: { [set.commit]: set } }, settings: { welcomed: '2026-11-24T09:00:00.000Z' }, flows: [] };
+const local = { library: { current: set.commit, sets: { [set.commit]: set } }, settings: { welcomed: '2026-11-24T09:00:00.000Z', stepsView: 'text' }, flows: [] };
 const session = {};
 const area = (data, name) => ({
   get: async (keys) => structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in data).map((k) => [k, data[k]]))),

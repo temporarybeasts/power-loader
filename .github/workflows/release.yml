@@ -1,8 +1,10 @@
 name: Release
 
-# On a v* tag: check (aquarium's own checks included), build (twice: CI and from the source archive), run the
-# full CI suite (ci.yml, the Firefox suites included), sign through AMO (unlisted, once both pass and a maintainer approves the
-# `release` environment), then a draft GitHub Release with checksums, an SBOM and build provenance. Publishing the draft deploys it to the site, where installed copies pick it up.
+# On a v* tag: check the tag and run aquarium's own checks; alongside, run the full CI suite (ci.yml: tests, lint,
+# the build and its rebuild from the source archive, the Firefox suites); sign the package that CI run built through
+# AMO (unlisted, once both pass and a maintainer approves the `release` environment), then a draft GitHub Release
+# with checksums, an SBOM and build provenance. Publishing the draft deploys it to the site, where installed copies
+# pick it up.
 on:
   push:
     tags: ["v*"]
@@ -15,12 +17,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  check:
     # Actions minutes: CI runs on the public repo only (free there); see tools/ci-local.sh.
     if: github.repository == 'surprisingly-ltd/power-loader'
-    name: build
+    name: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
@@ -39,40 +41,22 @@ jobs:
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: $/.github/actions/setup
-      - run: pnpm test
-      # aquarium's own typecheck and tests: aquarium.yml runs them only when vendor/aquarium changes.
-      - run: pnpm check:aquarium
-      - run: pnpm check:vendor
-      - run: pnpm check:lint
-      - run: pnpm build:ext
-      - run: pnpm bundle:source
-      - name: Rebuild from the source archive and compare
-        env:
-          VERSION: ${{ steps.check.outputs.version }}
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          unzip -q "dist/power-loader-${VERSION}-src.zip" -d "$work/src"
-          (cd "$work/src" && pnpm install --frozen-lockfile && pnpm build:ext)
-          unzip -q "dist/power-loader-${VERSION}.zip" -d "$work/ci"
-          unzip -q "$work/src/dist/power-loader-${VERSION}.zip" -d "$work/rebuilt"
-          diff -r "$work/ci" "$work/rebuilt"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-inputs
-          path: dist/power-loader-*.zip
-          if-no-files-found: error
+          vendor: "false"
+      # aquarium's own typecheck and tests: aquarium.yml runs them only when vendor/aquarium changes, and ci.yml
+      # doesn't. Everything else (tests, lint, vendor check, build, reproducible rebuild) is ci.yml's, below.
+      - run: pnpm check:aquarium
 
   ci:
     # The tagged commit passes everything a pull request must (Firefox ESR and latest included) before
-    # anything reaches AMO.
+    # anything reaches AMO. Its build job uploads power-loader-unsigned: the package and source archive signed below.
     if: github.repository == 'surprisingly-ltd/power-loader'
     name: ci
     uses: $/.github/workflows/ci.yml
 
   sign:
     name: sign (AMO, unlisted)
-    needs: [build, ci]
+    needs: [check, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: release
@@ -83,11 +67,11 @@ jobs:
       - uses: $/.github/actions/setup
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-inputs
+          name: power-loader-unsigned
           path: inputs
       - name: Sign the exact package CI built
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
           WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
           WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
@@ -118,7 +102,7 @@ jobs:
 
   publish:
     name: draft release
-    needs: [build, sign]
+    needs: [check, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -129,10 +113,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # By name: the ci job uploads its own unsigned build too, which isn't a release asset.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-inputs
+          name: power-loader-unsigned
           path: out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -142,7 +125,7 @@ jobs:
         with:
           path: .
           format: cyclonedx-json
-          output-file: out/power-loader-${{ needs.build.outputs.version }}.cdx.json
+          output-file: out/power-loader-${{ needs.check.outputs.version }}.cdx.json
           upload-artifact: false
           upload-release-assets: false
       - name: Checksums

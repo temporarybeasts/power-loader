@@ -29,6 +29,8 @@ const tesseract = packageRoot('tesseract.js', here);
 const core = packageRoot('tesseract.js-core', here);
 const eng = path.dirname(createRequire(here).resolve('@tesseract.js-data/eng/package.json'));
 const preact = packageRoot('preact', here);
+const cytoscape = packageRoot('cytoscape', here);
+const cyDagre = packageRoot('cytoscape-dagre', here);
 
 const files = [
   [path.join(ort, 'dist/ort-wasm-simd-threaded.asyncify.mjs'), 'ort-wasm-simd-threaded.asyncify.mjs'],
@@ -43,11 +45,14 @@ const files = [
   // Preact's ES module build, as published, with its source map (the module names it).
   [path.join(preact, 'dist/preact.mjs'), 'preact/preact.mjs'],
   [path.join(preact, 'dist/preact.mjs.map'), 'preact/preact.mjs.map'],
+  // Cytoscape.js's ES module build, and the dagre layout for it (dagre and graphlib are bundled in it upstream).
+  [path.join(cytoscape, 'dist/cytoscape.esm.min.mjs'), 'cytoscape/cytoscape.esm.min.mjs'],
+  [path.join(cyDagre, 'dist/cytoscape-dagre.min.mjs'), 'cytoscape/cytoscape-dagre.min.mjs'],
 ];
 
 const { version: manifestVersion } = JSON.parse(await fs.readFile(fileURLToPath(new URL('../extension/manifest.json', import.meta.url)), 'utf8'));
 const version = async (root) => JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')).version;
-const roots = [transformers, ort, pdfjs, tesseract, core, eng, preact];
+const roots = [transformers, ort, pdfjs, tesseract, core, eng, preact, cytoscape, cyDagre];
 await fs.rm(out, { recursive: true, force: true });
 await fs.mkdir(out, { recursive: true });
 const bundle = await build({
@@ -95,8 +100,9 @@ for (const root of licensed) {
 // These npm packages omit their repository's license file, so the repository's copy is kept in tools/licenses/:
 // ONNX Runtime's; pi's (github.com/earendil-works/pi LICENSE, for pi-agent-core, pi-ai and pi-telemetry); and
 // standardwebhooks' (github.com/standard-webhooks/standard-webhooks libraries/javascript/LICENSE: the package's
-// own folder, MIT, where the repository root is Apache-2.0).
-for (const file of ['onnxruntime-LICENSE.txt', 'pi-LICENSE.txt', 'standardwebhooks-LICENSE.txt']) {
+// own folder, MIT, where the repository root is Apache-2.0). dagre's (github.com/dagrejs/dagre LICENSE, the same
+// for graphlib): cytoscape-dagre's build bundles both, and keeps only its own notice.
+for (const file of ['onnxruntime-LICENSE.txt', 'pi-LICENSE.txt', 'standardwebhooks-LICENSE.txt', 'dagre-LICENSE.txt']) {
   await fs.copyFile(fileURLToPath(new URL(`licenses/${file}`, import.meta.url)), path.join(out, 'licenses', file));
 }
 await fs.writeFile(path.join(out, 'licenses/PACKAGES.json'), JSON.stringify(await Promise.all(licensed.map(async (root) => {
@@ -117,6 +123,7 @@ await fs.writeFile(path.join(out, 'SOURCES.tsv'), ['file\tsha256\tnpm\turl', ...
 await fs.writeFile(path.join(out, 'VERSION'), [
   `@huggingface/transformers ${await version(transformers)}`, `onnxruntime-web ${await version(ort)}`, `pdfjs-dist ${await version(pdfjs)}`,
   `tesseract.js ${await version(tesseract)}`, `tesseract.js-core ${await version(core)}`, `@tesseract.js-data/eng ${await version(eng)} (4.0.0_best_int)`, `preact ${await version(preact)}`,
+  `cytoscape ${await version(cytoscape)}`, `cytoscape-dagre ${await version(cyDagre)} (with @dagrejs/dagre and @dagrejs/graphlib)`,
   `aquarium (vendor/aquarium) with ${(await Promise.all(aquariumPackages.map(async (p) => `${p.name} ${await version(p.root)}`))).join(', ')}`, '',
 ].join('\n'));
 

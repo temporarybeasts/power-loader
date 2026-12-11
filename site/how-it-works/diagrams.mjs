@@ -61,7 +61,7 @@ export const BUILD = {
     { from: 'file', to: 'maintainer', step: 8, text: 'The author shares it for review' },
     { from: 'maintainer', to: 'git', text: 'Commit, with library.json listing each file’s SHA-256' },
     // lib/library-sync.js fetchLibrary(): every hash, then lib/library.js indexLibrary() validates every file.
-    { phase: 'Every computer syncs', from: 'sidebar', to: 'git', step: 9, text: 'GET library.json, then each file at that commit' },
+    { phase: 'Every computer syncs', from: 'sidebar', to: 'git', step: 9, text: 'Ask GitLab for the branch’s head, then GET library.json and each file at it' },
     { from: 'git', to: 'sidebar', kind: 'return', text: 'Files; no case data is sent' },
     { from: 'sidebar', to: 'agent', kind: 'note', text: 'Every hash and schema checked. A bad set is refused; the last good one stays' },
   ],
@@ -73,8 +73,8 @@ export const BUILD = {
     'The author tests the profile on the page. Each field must be found exactly once and pass its field’s validator, and the leak check confirms that no value read from the page appears in the profile. Test results keep counts, never values.',
     'The author adds steps, notes, fetch steps and timelines. The flow is checked on every change, and problems are listed beside it.',
     'The author exports the flow: one file, schema <code>powerloader-flow/1</code>. Export is refused while the flow contains a value from a page.',
-    'The library maintainer reviews the file and commits it to the forms library. The library publishes <code>library.json</code>, which names the commit and lists every file with its SHA-256.',
-    'The extension syncs the library: it reads <code>library.json</code>, fetches each file from that commit, and checks every file’s hash and schema. If any file fails, the whole set is refused and the last good copy stays in use.',
+    'The library maintainer reviews the file and commits it to the forms library. The library publishes <code>library.json</code>, which lists every file with its SHA-256.',
+    'The extension syncs the library: it asks the git host (GitLab’s API) for the branch’s newest commit, reads <code>library.json</code> and fetches each file from that commit, and checks every file’s hash and schema. A library on a plain web server has no commits: it is known by its files’ hashes. If any file fails, the whole set is refused and the last good copy stays in use.',
   ],
 };
 

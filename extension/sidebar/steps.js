@@ -18,6 +18,7 @@ import {
   STEP_ROLE, aiButton, blockedLink, contextCard, documentBlock, documentMissing, emailBlock, fixLink, missingInput, refNotice, scanBlock, stepBlocked, typeRefInput, varLabel,
 } from './caseview.js';
 import { Button, Paragraph } from '../ui/components.js';
+import { asText, caseVisual, viewSwitch } from './visualise.js';
 
 /**
  * A page a step clips, on that page: the values it gives, listed before the clip and with their values after
@@ -178,9 +179,10 @@ export function stepsCard(context) {
       h('h3', {}, c.library?.flow?.name || 'Steps'),
       h('span', { class: 'muted', 'data-key': 'steps-count' }, `${done} of ${steps.length} steps done${skipped ? ` · ${skipped} not needed` : ''}`)),
     h('div', { class: 'steps-meter', 'aria-hidden': 'true' }, steps.map((s) => h('i', { class: status[s.id] === 'done' ? 'done' : status[s.id] === 'skipped' ? 'skipped' : cur?.step.id === s.id ? 'open' : '' }))),
+    viewSwitch(context, 'case'),
     // Another case's page: the warning stays at the top of the card.
     ui.info?.otherRef ? refNotice(context) : null,
-    rail,
+    asText(context) ? rail : caseVisual(context, { steps, status, cur, body }),
     changedFlowLine(context),
     incompleteBox(context, cur),
     cur ? null : h('div', { class: 'stack', style: 'gap:6px' },

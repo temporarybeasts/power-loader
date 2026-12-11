@@ -117,8 +117,8 @@ outside it, it checks that no script runs in the tab outside, that fetch steps s
 `build.hosts`. It reports two things Firefox doesn't stop, which Power Loader's own code does: a plain `fetch`
 in the page to another site, and sending a tab to an address outside `build.hosts`. It writes one file outside its temporary
 folder, `~/.mozilla/managed-storage/powerloader-orgtest@example.gov.uk.json`, and deletes it afterwards. The
-report is `dist/test-results/firefox-org-build.json`. CI's `firefox (latest-esr)` job runs it, and so do
-`tools/ci-local.sh --only firefox-esr` and `--only policy`.
+report is `dist/test-results/firefox-org-build.json`. CI's `firefox (org-build)` job runs it (on ESR), and so
+does `tools/ci-local.sh --only policy`.
 
 The suite pre-grants loopback origins, so native installation and permission prompts still need manual
 checks. Restart tests inject precise persisted failure checkpoints and restart Firefox; they do not

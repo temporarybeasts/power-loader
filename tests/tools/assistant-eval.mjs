@@ -20,7 +20,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { evalModel } from './eval-model.mjs';
 import { createSession, Refusal } from '../../extension/lib/assistant/session.js';
-import { coverage, draftFromProcedure, flattenSteps } from '../../extension/lib/procedures.js';
+import { addressFromSystem, confirmVisits, coverage, draftFromProcedure, flattenSteps } from '../../extension/lib/procedures.js';
 import { pageOf, routesOfFlow } from '../../extension/lib/flows.js';
 import { canonical } from '../../extension/lib/hash.js';
 import { routeMark } from '../../extension/lib/assistant/flowfiles.js';
@@ -202,7 +202,9 @@ export async function runRouteEval({ m, key, fetchFn = globalThis.fetch, turns =
   const { flow } = draftFromProcedure(doc, { systems: FIXTURE.systems, at: '2026-12-04T00:00:00.000Z' });
   const reads = new Map(flattenSteps(doc).map(({ step }) => [step.id, step.reads || []]));
   // The deepest route, made and tested as case 1035 left it.
-  for (const id of routesOfFlow(flow).find((r) => r.key === DEEPEST).pages) {
+  const grounded = routesOfFlow(flow).find((r) => r.key === DEEPEST).pages;
+  confirmVisits(flow, grounded); // a case went through the deepest route's visits
+  for (const id of grounded) {
     const p = pageOf(flow, id);
     if (p.role === 'guide') p.url ||= `${DEMO}cm/case-1035.html`;
     if (p.role !== 'input') continue;
@@ -212,7 +214,7 @@ export async function runRouteEval({ m, key, fetchFn = globalThis.fetch, turns =
   const fieldOf = (step) => Object.keys(flow.fields).find((k) => flow.fields[k].procedure === step);
   const route = { caseId: 'case-1011', answers: Object.entries(ROUTE_GIVEN).map(([s, value]) => ({ field: fieldOf(s), value })) };
   const byField = Object.fromEntries(Object.entries(ROUTE_ANSWERS).map(([s, v]) => [fieldOf(s), v]));
-  const locked = flow.pages.filter((p) => (p.role === 'guide' ? !!p.url : !!p.draft)).map((p) => p.id);
+  const locked = flow.pages.filter((p) => (p.role === 'guide' ? !!p.url && !addressFromSystem(p) : !!p.draft)).map((p) => p.id);
   const host = makeHost({ flow, api: m.api, gateway: fetchFn, systems: FIXTURE.systems });
   const decisions = [];
   host.caseOpen = async () => 'case-1011';

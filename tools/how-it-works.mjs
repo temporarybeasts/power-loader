@@ -30,6 +30,7 @@ export function policyKeys(defaults = POLICY_DEFAULTS, prefix = '') {
 export const POLICY_KEY_NOTES = {
   'library.baseUrl': 'The forms library’s address (<code>{ref}</code> is replaced by the branch or commit). Set: the caseworker can’t change it.',
   'library.branch': 'The branch to sync.',
+  'library.host': 'How the commit to sync is found. <code>gitlab</code> asks GitLab’s API for the branch’s head, and reads <code>library.json</code> and every file at it; <code>files</code>, for any other web server, reads the commit <code>library.json</code> names, or makes one from its contents. Default <code>auto</code>: GitLab for a GitLab raw-file address (<code>…/-/raw/{ref}/</code>).',
   'library.pinCommit': 'Hold everyone on one library commit, for example during an incident. A sync that offers another commit is refused.',
   'library.auth': '<code>none</code>, <code>token</code> (sends <code>library.token</code>) or <code>cookies</code> (sends the browser’s cookies for the library host).',
   'library.token': 'A read token for the library, sent as a bearer token. Only ever from <code>policies.json</code>: a built-in policy file can’t hold it, because anyone with the package can read it.',

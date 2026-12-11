@@ -34,46 +34,11 @@ jobs:
       - run: pnpm test
       - run: pnpm test:prototype
 
-  lint-ext:
-    # Actions minutes: CI runs on the public repo only (free there); see tools/ci-local.sh.
-    if: github.repository == 'surprisingly-ltd/power-loader'
-    name: lint-ext
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup
-      - name: web-ext lint (errors fail; warnings only as in tools/lint-baseline.json)
-        run: pnpm check:lint
-
+  # Lint, build, the rebuild from the source archive, the site: each takes seconds, so one job (one setup).
   build:
     # Actions minutes: CI runs on the public repo only (free there); see tools/ci-local.sh.
     if: github.repository == 'surprisingly-ltd/power-loader'
     name: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup
-      - name: Vendored files match SOURCES.tsv and their npm releases; aquarium.js a fresh bundle of vendor/aquarium
-        run: pnpm check:vendor
-      - run: pnpm build:ext
-      - run: pnpm bundle:source
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: power-loader-unsigned
-          path: |
-            dist/power-loader-*.zip
-          if-no-files-found: error
-          retention-days: 14
-
-  reproducible:
-    name: reproducible
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -81,35 +46,31 @@ jobs:
         with:
           persist-credentials: false
       - uses: $/.github/actions/setup
-        with:
-          vendor: "false"
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - name: web-ext lint (errors fail; warnings only as in tools/lint-baseline.json)
+        run: pnpm check:lint
+      - name: Vendored files match SOURCES.tsv and their npm releases; aquarium.js a fresh bundle of vendor/aquarium
+        run: pnpm check:vendor
+      - run: pnpm build:ext
+      - run: pnpm bundle:source
+      # release.yml signs this exact package (it runs this workflow on the tag).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: power-loader-unsigned
-          path: built
+          path: |
+            dist/power-loader-*.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Rebuild from the source archive (as AMO's reviewers do) and compare every packaged file
         run: |
           set -euo pipefail
           version=$(node -p "require('./extension/manifest.json').version")
           work=$(mktemp -d)
-          unzip -q "built/power-loader-${version}-src.zip" -d "$work/src"
+          unzip -q "dist/power-loader-${version}-src.zip" -d "$work/src"
           (cd "$work/src" && pnpm install --frozen-lockfile && pnpm build:ext)
-          unzip -q "built/power-loader-${version}.zip" -d "$work/ci"
+          unzip -q "dist/power-loader-${version}.zip" -d "$work/ci"
           unzip -q "$work/src/dist/power-loader-${version}.zip" -d "$work/rebuilt"
           diff -r "$work/ci" "$work/rebuilt"
           echo "Rebuilt from source: identical to the CI build"
-
-  site:
-    # Actions minutes: CI runs on the public repo only (free there); see tools/ci-local.sh.
-    if: github.repository == 'surprisingly-ltd/power-loader'
-    name: site
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/setup
       - run: pnpm build:site
       - name: Every link, anchor and site address resolves
         run: pnpm check:site
@@ -137,13 +98,18 @@ jobs:
   firefox:
     # Actions minutes: CI runs on the public repo only (free there); see tools/ci-local.sh.
     if: github.repository == 'surprisingly-ltd/power-loader'
-    name: firefox (${{ matrix.firefox }})
+    name: firefox (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        firefox: [latest-esr, latest]
+        include:
+          - { name: latest-esr, firefox: latest-esr, suite: test:firefox }
+          - { name: latest, firefox: latest, suite: test:firefox }
+          # Its own job, so the ESR job isn't the longest. Firefox release won't install the unsigned
+          # organisation build, so it runs on ESR.
+          - { name: org-build, firefox: latest-esr, suite: "test:firefox:org" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,13 +120,9 @@ jobs:
         with:
           firefox-version: ${{ matrix.firefox }}
       - run: firefox --version
-      - name: Real Firefox suites (workflow, network, documents, restarts)
-        run: pnpm test:firefox
+      # test:firefox: the real Firefox suites (workflow, network, documents, restarts).
+      # test:firefox:org: the organisation build (build.hosts, connect-src, fetch steps, capture).
+      - run: pnpm "$SUITE"
         env:
-          POWERLOADER_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}
-      # Firefox release won't install the unsigned organisation build, so this runs on ESR only.
-      - name: Organisation build (build.hosts, connect-src, fetch steps, capture)
-        if: matrix.firefox == 'latest-esr'
-        run: pnpm test:firefox:org
-        env:
+          SUITE: ${{ matrix.suite }}
           POWERLOADER_FIREFOX: ${{ steps.firefox.outputs.firefox-path }}

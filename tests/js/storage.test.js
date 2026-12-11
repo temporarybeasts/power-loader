@@ -96,6 +96,11 @@ test('teardown archives the log without values or real links, and clears case vi
   for (const leak of ['Maria', 'QQ123456C', 'C-1042', 'CM-']) assert.ok(!text.includes(leak), `log holds ${leak}`);
   assert.deepEqual(kept.events.map((e) => e.activity), ['start_case', 'visit_page', 'discard_case']);
   assert.equal(kept.events[1].url_pattern, 'https://cm.example/clients/{clientId}');
+  // The path the case took through its flow (lib/visualise.js): its steps and how they went, no values.
+  assert.equal(kept.path.schema, 'powerloader-path/1');
+  assert.equal(kept.path.flow, c.library.flow.id);
+  assert.equal(kept.path.grounding, false);
+  assert.ok(kept.path.steps.length > 0 && kept.path.steps.every((x) => typeof x.id === 'string' && ['done', 'byHand', 'notNeeded', 'notDone'].includes(x.how)));
   assert.deepEqual(Object.keys(session), ['aiCredential']);
   assert.equal(state.teardown, null);
   assert.equal(state.receipt.outcome, 'discarded');

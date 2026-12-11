@@ -166,6 +166,7 @@ export function checkPolicy(doc) {
 
   // values Power Loader checks on its own terms
   const lib = policy.library || {};
+  if (lib.host !== undefined && !['auto', 'gitlab', 'files'].includes(lib.host)) errors.push('library.host must be auto, gitlab or files');
   if (lib.auth !== undefined && !['none', 'token', 'cookies'].includes(lib.auth)) errors.push('library.auth must be none, token or cookies');
   if (lib.auth === 'token') errors.push('library.auth "token" needs a token, which a built-in policy file can’t hold. Use "cookies" for a private library.');
   for (const [k, v] of Object.entries(isObj(policy.tools) ? policy.tools : {})) {

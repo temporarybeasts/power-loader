@@ -32,7 +32,7 @@ import './locators.js';
 import { canonical } from './hash.js';
 import { TYPES, ruleErrors, validateFieldDefs } from './fields.js';
 import { indexLibrary } from './library.js';
-import { coverage, flattenSteps, flowRoutes, KINDS, kindOf } from './procedures.js';
+import { addressFromSystem, coverage, flattenSteps, flowRoutes, KINDS, kindOf } from './procedures.js';
 import { allowed, globVerdict, isBackgroundRule } from './access.js';
 import { LIMITS as NOTE_LIMITS, annotationErrors, noteVars } from './annotations.js';
 import { newerMessage, unreadableSchemas } from './schemas.js';
@@ -864,7 +864,7 @@ const notVisited = (p) => issue('todo', p.role === 'guide' ? 'guide-unbound' : '
  * page to go through with its address, or with words only; an email, a scan or a fetch as they are.
  */
 export function pageGrounded(flow, p) {
-  if (p.role === 'guide') return !!p.url || instructionsOnly(flow, p);
+  if (p.role === 'guide') return (!!p.url && !addressFromSystem(p)) || instructionsOnly(flow, p);
   if (p.role !== 'input' && p.role !== 'output') return true;
   return !!(p.draft && testCurrent(p.draft) && p.draft.tested.ok);
 }
@@ -936,6 +936,8 @@ export function validateFlow(flow, { access = null } = {}) {
     stepIssues(flow, p, out);
     if (p.role === 'guide') {
       if (!p.url && !instructionsOnly(flow, p)) out.push(todo.has(p.id) ? notVisited(p) : issue('warn', 'guide-unbound', `${what} has no address yet: open it on its page`, { pageId: p.id }));
+      // Only its system's start, on a route a case has taken: it opens, but nobody has checked it is the page.
+      else if (addressFromSystem(p) && !instructionsOnly(flow, p)) out.push(todo.has(p.id) ? notVisited(p) : issue('warn', 'guide-system', `${what} opens its system’s start page: check it is the right page`, { pageId: p.id }));
       if (p.choose) {
         const next = choosesFrom(flow, p);
         if (!next) out.push(issue('error', 'choose-bad', `${CHOOSE_LABEL}: ${what} needs the page whose address gives the case reference`, { pageId: p.id }));
@@ -1291,6 +1293,8 @@ const capRequests = (list) => { let fixed = 0; let lists = 0; return list.filter
 function pageExtras(p) {
   const out = {};
   if ((p.role === 'guide' || p.role === 'fetch') && typeof p.match === 'string') out.match = p.match.slice(0, 500);
+  // A visit whose address is only its system's start (lib/procedures.js useSystemAddress()): not grounded yet.
+  if (p.role === 'guide' && typeof p.fromSystem === 'string' && p.fromSystem && p.fromSystem === p.url) out.fromSystem = p.fromSystem.slice(0, 2000);
   if (p.role === 'input' && typeof p.parent === 'string' && p.parent) out.parent = p.parent.slice(0, 40);
   if (p.role === 'guide' && isObj(p.choose) && typeof p.choose.next === 'string' && p.choose.next) out.choose = { label: String(p.choose.label || CHOOSE_LABEL).slice(0, 80), next: p.choose.next.slice(0, 40) };
   if (p.role === 'fetch') {

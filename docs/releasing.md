@@ -22,13 +22,13 @@ AMO rejects `update_url` for listed add-ons: always submit as **unlisted** ("On 
 
 1. **Version bump, by pull request.** Change `"version"` in `extension/manifest.json`. CI must pass
    (tests, lint against `tools/lint-baseline.json`, vendor check, build, reproducible rebuild, site
-   links, Firefox ESR and release). Merge.
+   links, Firefox ESR and release, the organisation build). Merge.
 2. **Tag on `main`:** `git tag v<version> && git push origin v<version>`. Tags `v*` can't be moved or
    deleted once pushed.
-3. **`release.yml` runs:** it checks the tag matches the manifest and is on `main`, runs the tests, builds
-   `power-loader-<v>.zip` and `power-loader-<v>-src.zip`, and rebuilds from the source zip to prove they
-   match. Alongside, it runs all of `ci.yml` (the Firefox ESR and release suites included) on the tagged
-   commit; signing waits for both.
+3. **`release.yml` runs:** it checks the tag matches the manifest and is on `main`, and runs aquarium's
+   own checks. Alongside, it runs all of `ci.yml` on the tagged commit: the tests, the Firefox ESR and
+   release suites, and the build of `power-loader-<v>.zip` and `power-loader-<v>-src.zip`, rebuilt from the
+   source zip to prove they match. Signing waits for both, and signs the package that CI run built.
 4. **Approve** the `release` environment (Actions → the run → Review deployments). Only then can the job
    read `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. It submits that exact package, the source zip and
    `amo-metadata.json` to AMO (unlisted) with `web-ext sign` and waits for the signed XPI. If AMO already

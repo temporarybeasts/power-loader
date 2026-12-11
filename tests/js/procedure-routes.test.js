@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import '../../extension/lib/extract.js';
 import '../../extension/lib/locators.js';
-import { draftFromProcedure, flattenSteps, markGrounded, routeKey, routesOf } from '../../extension/lib/procedures.js';
-import { compileFlow, copyLibraryFlow, exportFlow, libraryFlow, pageGrounded, pageOf, routesOfFlow, startable, validateFlow } from '../../extension/lib/flows.js';
+import { addressFromSystem, confirmVisits, draftFromProcedure, flattenSteps, markGrounded, routeKey, routesOf, useSystemAddress } from '../../extension/lib/procedures.js';
+import { compileFlow, copyLibraryFlow, exportFlow, importFlow, libraryFlow, pageGrounded, pageOf, routesOfFlow, startable, validateFlow } from '../../extension/lib/flows.js';
 import { validateSteps } from '../../extension/lib/journey.js';
 import { canonical } from '../../extension/lib/hash.js';
 import { buildData, recoveryCases, RECOVERY_ROUTES } from '../../tools/build-demo-systems.mjs';
@@ -90,6 +90,39 @@ test('one route grounded: its pages are made, the others are not visited yet, an
   assert.ok(byLevel(after, 'error').some((i) => i.code === 'unbound' && i.pageId === 'p-r31'));
   assert.equal(markGrounded(flow, routesOfFlow(flow), '2026-12-13'), false, 'every route keeps its date while it is broken');
   assert.ok(flow.procedure.grounded.some((g) => g.route === DEEPEST && g.on === '2026-12-11'));
+});
+
+test('a system’s address given to its pages to visit doesn’t ground them until a case goes through them', () => {
+  const flow = draft(ARREARS);
+  const visits = flow.pages.filter((p) => p.role === 'guide' && !p.url);
+  for (const s of ARREARS.systems) useSystemAddress(flow, s.id, `http://localhost:8787/demo/${s.id}/`);
+  const given = visits.filter((p) => pageOf(flow, p.id).url);
+  assert.ok(given.length > 3, 'pages to visit on every route have their system’s address');
+  assert.ok(given.every((p) => addressFromSystem(pageOf(flow, p.id)) && !pageGrounded(flow, pageOf(flow, p.id))));
+  assert.deepEqual(routesOfFlow(flow).filter((r) => r.grounded).map((r) => r.key), [], 'no route is grounded by addresses alone');
+  // The deepest route grounded with a case: its visits are confirmed, its pages to clip made. The others' stay as they were.
+  const deepest = routesOfFlow(flow).find((r) => r.key === DEEPEST);
+  const confirmed = confirmVisits(flow, deepest.pages);
+  assert.ok(confirmed.length && confirmed.every((id) => deepest.pages.includes(id)));
+  for (const id of deepest.pages) if (pageOf(flow, id).role === 'input') ground(flow, id);
+  const routes = routesOfFlow(flow);
+  const own = (r) => r.pages.filter((id) => !deepest.pages.includes(id)).map((id) => pageOf(flow, id));
+  assert.deepEqual(routes.filter((r) => r.grounded).map((r) => r.key), routes.filter((r) => own(r).every((p) => p.role === 'email')).map((r) => r.key));
+  const waiting = flow.pages.filter((p) => addressFromSystem(p));
+  assert.ok(waiting.length && waiting.every((p) => !deepest.pages.includes(p.id)));
+  assert.ok(byLevel(validateFlow(flow), 'todo').some((i) => i.pageId === waiting[0].id && i.code === 'guide-unbound'), 'quietly not visited yet');
+  // On a route a case took, a visit still at its system's start is a warning to check it, never quiet.
+  markGrounded(flow, routesOfFlow(flow), '2026-12-11');
+  const trunk = pageOf(flow, confirmed[0]);
+  trunk.fromSystem = trunk.url;
+  assert.ok(byLevel(validateFlow(flow), 'warn').some((i) => i.pageId === trunk.id && i.code === 'guide-system'));
+  confirmVisits(flow, [trunk.id]);
+  // The mark goes with the flow file, and lapses when the page's address is set on the page itself.
+  const back = importFlow(exportFlow(flow), { keepIds: true });
+  assert.deepEqual(back.pages.filter((p) => addressFromSystem(p)).map((p) => p.id), waiting.map((p) => p.id));
+  const one = pageOf(back, waiting[0].id);
+  one.url = 'http://localhost:8787/demo/cm/arrears.html';
+  assert.ok(!addressFromSystem(one) && pageGrounded(back, one));
 });
 
 test('every route of the demo procedure is taken by demo cases', () => {

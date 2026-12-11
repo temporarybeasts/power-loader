@@ -1,6 +1,8 @@
 // Reading the forms library. A git URL isn't a download protocol, so the library publishes a manifest
 // (library.json) at each commit, listing every file with its SHA-256. One sync is all from one commit:
 // every file is checked against the manifest and validated before the set replaces the last known good one.
+// Which commit: on GitLab, the branch's head, from GitLab's API, and library.json and every file are read at it. A file
+// can't name the commit it is in, so the manifest's own `commit` is never trusted there (docs/plans/library-head-commit.md).
 /* global browser */
 import { mutateStorage } from './storage.js';
 import { MAX_SOURCE_NAME, SOURCE_FOLDER, indexLibrary, isTextPath, sourceName } from './library.js';
@@ -21,7 +23,7 @@ export async function libraryConfig() {
   const mine = settings.library || {};
   const pick = (k) => (locked.has(`library.${k}`) ? values.library[k] : mine[k] ?? values.library[k]);
   return {
-    baseUrl: pick('baseUrl'), branch: pick('branch') || 'main', pinCommit: values.library.pinCommit,
+    baseUrl: pick('baseUrl'), branch: pick('branch') || 'main', pinCommit: values.library.pinCommit, host: pick('host') || 'auto',
     auth: values.library.auth, token: values.library.token, syncMinutes: values.library.syncMinutes,
     // A built-in policy file may allow the address by pattern: every file address is checked as it is fetched.
     allowed: allowedFor({ values }, 'library.baseUrl'),
@@ -40,6 +42,59 @@ export function libraryUrl(base, ref, path = '') {
   const result = new URL(path, url);
   if (result.origin !== url.origin || (url.protocol === 'https:' && result.protocol !== 'https:')) throw new Error('Library files must stay on the library origin');
   return result.href;
+}
+
+/**
+ * Where the library is hosted, which says how its commit is found: 'gitlab' (the branch's head from GitLab's API) or
+ * 'files' (any other web server or git host: the commit library.json names, or one made from its contents).
+ * host 'auto' (the default) is GitLab when the address is a GitLab raw-file address (…/-/raw/{ref}/…).
+ */
+export function libraryHost(base, host = 'auto') {
+  if (host === 'gitlab' || host === 'files') return host;
+  const b = String(base || '');
+  return b.includes('{ref}') && /\/-\/raw\/\{ref\}(?:\/|$)/.test(b) ? 'gitlab' : 'files';
+}
+
+/**
+ * The address of GitLab's API for the branch, from a raw-file address: https://host/group/project/-/raw/{ref}/…
+ * gives https://host/api/v4/projects/group%2Fproject/repository/branches/{branch}. A GitLab served from a folder
+ * (https://host/gitlab/…) isn't supported: the folder can't be told apart from the project's group.
+ */
+export function gitlabBranchUrl(base, branch) {
+  const url = new URL(libraryUrl(base, 'HEAD'));
+  const at = url.pathname.indexOf('/-/raw/');
+  const project = decodeURIComponent(url.pathname.slice(1, at)).replace(/\/+$/, '');
+  if (at < 0 || !project.includes('/')) throw new Error('The library address isn’t a GitLab raw-file address (…/group/project/-/raw/{ref}/)');
+  return `${url.origin}/api/v4/projects/${encodeURIComponent(project)}/repository/branches/${encodeURIComponent(branch)}`;
+}
+
+const HEX_COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/; // SHA-1, or SHA-256 for a repository that uses it
+// The commit a set is known by: short, as GitLab shows it. Files are fetched at the full one.
+const shortCommit = (c) => c.slice(0, 8);
+
+/** The branch's head on GitLab: { commit, title }. The address is checked as the library's own (allowed patterns). */
+async function gitlabHead(cfg, fetchFn) {
+  const api = gitlabBranchUrl(cfg.baseUrl, cfg.branch);
+  let bytes;
+  try {
+    bytes = await get(api, cfg, fetchFn, { allowedAs: libraryUrl(cfg.baseUrl, cfg.branch, 'library.json') });
+  } catch (e) {
+    // GitLab answers 404 for a project the caseworker can't see as well as for one that isn't there.
+    if (/HTTP 404/.test(e.message)) throw new Error(`GitLab found no branch “${cfg.branch}” in this project. Check the library address and branch, and that you can sign in to the project.`);
+    throw e;
+  }
+  let b;
+  try { b = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error('GitLab’s answer about the branch isn’t JSON. Check the library address.'); }
+  const commit = b?.commit?.id;
+  if (typeof commit !== 'string' || !HEX_COMMIT.test(commit)) throw new Error('GitLab’s answer about the branch names no commit');
+  return { commit, title: typeof b.commit.title === 'string' ? b.commit.title : '' };
+}
+
+// A library on a plain web server has no commit: one is made from what library.json lists, so the same files are
+// the same commit. The demo library's build makes the same one (tools/build-demo-library.mjs).
+export async function contentCommit(m) {
+  const list = m.files.map((f) => `${f.path}:${f.sha256}`).join('\n');
+  return (await sha256Hex(new TextEncoder().encode(list))).slice(0, 7);
 }
 
 export function libraryOrigin(base) {
@@ -117,7 +172,8 @@ export function validateManifest(m) {
   const errors = [];
   if (!m || typeof m !== 'object') return ['library.json is not a JSON object'];
   if (m.schema !== 'powerloader-library/1') errors.push('library.json has an unknown schema');
-  if (typeof m.commit !== 'string' || !/^[0-9a-f]{7,40}$/.test(m.commit)) errors.push('library.json has no commit');
+  // commit is optional, and only read from a library on a git host Power Loader has no API for (libraryHost()).
+  if (m.commit !== undefined && (typeof m.commit !== 'string' || !/^[0-9a-f]{7,40}$/.test(m.commit))) errors.push('library.json commit must be 7 to 40 hex digits');
   if (!Array.isArray(m.files) || !m.files.length) errors.push('library.json lists no files');
   else if (m.files.length > MAX_FILES) errors.push(`library.json lists ${m.files.length} files: at most ${MAX_FILES}`);
   else for (const f of m.files) if (!safePath(f?.path) || !/^[0-9a-f]{64}$/.test(f?.sha256 || '')) errors.push(`library.json has a bad entry: ${String(f?.path).slice(0, 80)}`);
@@ -134,8 +190,9 @@ export function validateManifest(m) {
 // get() resolves { tooLarge: bytes }, still to be checked against its hash.
 const TOO_LARGE = `The file is over ${MAX_FILE} bytes`;
 
-async function get(url, cfg, fetchFn, { leaveOut = false } = {}) {
-  if (cfg.allowed) checkAllowed({ values: { allowed: { 'library.baseUrl': cfg.allowed } } }, 'library.baseUrl', url);
+// allowedAs: the address checked against the allowed patterns in place of url (GitLab's API, checked as the library).
+async function get(url, cfg, fetchFn, { leaveOut = false, allowedAs = url } = {}) {
+  if (cfg.allowed) checkAllowed({ values: { allowed: { 'library.baseUrl': cfg.allowed } } }, 'library.baseUrl', allowedAs);
   const headers = cfg.auth === 'token' && cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {};
   let res;
   try {
@@ -163,7 +220,11 @@ async function get(url, cfg, fetchFn, { leaveOut = false } = {}) {
  */
 export async function fetchLibrary(cfg, { fetchFn = globalThis.fetch, now = new Date(), have = null } = {}) {
   if (!cfg.baseUrl) throw new Error('Enter the library address');
-  const ref = cfg.pinCommit || cfg.branch;
+  const host = libraryHost(cfg.baseUrl, cfg.host);
+  const hasRef = String(cfg.baseUrl).includes('{ref}');
+  // GitLab: the branch's head (or the pinned commit), and everything read at it.
+  const head = host === 'gitlab' ? (cfg.pinCommit ? { commit: cfg.pinCommit, title: '' } : await gitlabHead(cfg, fetchFn)) : null;
+  const ref = head?.commit || cfg.pinCommit || cfg.branch;
   const readManifest = async (at) => {
     const bytes = await get(libraryUrl(cfg.baseUrl, ref, `${at}library.json`), cfg, fetchFn);
     let m;
@@ -179,13 +240,21 @@ export async function fetchLibrary(cfg, { fetchFn = globalThis.fetch, now = new 
     manifest = await readManifest(dir);
     if (manifest.format !== undefined && manifest.format !== format) throw new Error(`${dir}library.json is in format ${manifest.format}, not ${format}`);
   }
-  if (cfg.pinCommit && !manifest.commit.startsWith(cfg.pinCommit) && !cfg.pinCommit.startsWith(manifest.commit)) {
-    throw new Error(`The library is pinned to ${cfg.pinCommit} by policy, but the server offered ${manifest.commit}`);
+  // The commit the files are read at, and the one the set is known by.
+  let at, commit;
+  if (head) [at, commit] = [head.commit, shortCommit(head.commit)];
+  else if (hasRef && cfg.pinCommit) [at, commit] = [cfg.pinCommit, cfg.pinCommit];
+  else if (hasRef && manifest.commit) [at, commit] = [manifest.commit, manifest.commit];
+  else [at, commit] = [ref, await contentCommit(manifest)];
+  // Pinned on a web server, which serves only what it has: refused unless that is the pinned commit.
+  const same = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
+  if (cfg.pinCommit && !hasRef && !same(commit, cfg.pinCommit) && !same(manifest.commit, cfg.pinCommit)) {
+    throw new Error(`The library is pinned to ${cfg.pinCommit} by policy, but the server offered ${commit}`);
   }
   // The same commit is unchanged, unless a text file is held as another version kept it: then it is fetched again.
   const keptAsThis = have?.files && Object.entries(have.files).every(([p, v]) => !isTextPath(p) || heldAsKept(p, v));
   // The same commit in another format (Power Loader was updated, and reads a newer one) is fetched again.
-  if (keptAsThis && have.commit === manifest.commit && (have.dir || '') === dir) return { unchanged: true, commit: manifest.commit };
+  if (keptAsThis && have.commit === commit && (have.dir || '') === dir) return { unchanged: true, commit };
   const held = new Map((have?.files && Array.isArray(have.manifest?.files) ? have.manifest.files : []).map((f) => [f.path, f.sha256]));
   const files = {};
   // Why a procedure or note held as null was left out, for indexLibrary() to report.
@@ -200,9 +269,9 @@ export async function fetchLibrary(cfg, { fetchFn = globalThis.fetch, now = new 
       if (files[f.path] === null && have.skipped && Object.hasOwn(have.skipped, f.path)) skipped[f.path] = have.skipped[f.path];
       continue;
     }
-    // From the commit the manifest names, so a push during the sync can't mix two versions. A procedure or note
+    // From the one commit, so a push during the sync can't mix two versions. A procedure or note
     // too large to fetch is left out, as one that is too large to use is; a file that is missing still refuses it.
-    const got = await get(libraryUrl(cfg.baseUrl, manifest.commit, `${dir}${f.path}`), cfg, fetchFn, { leaveOut: isTextPath(f.path) });
+    const got = await get(libraryUrl(cfg.baseUrl, at, `${dir}${f.path}`), cfg, fetchFn, { leaveOut: isTextPath(f.path) });
     const bytes = got.tooLarge || got;
     if (await sha256Hex(bytes) !== f.sha256) throw new Error(`${f.path} doesn’t match the library manifest (wrong hash)`);
     if (got.tooLarge) { files[f.path] = null; skipped[f.path] = TOO_LARGE; continue; }
@@ -214,7 +283,7 @@ export async function fetchLibrary(cfg, { fetchFn = globalThis.fetch, now = new 
       try { files[f.path] = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new Error(`${f.path} isn’t valid JSON`); }
     }
   }
-  const set = { commit: manifest.commit, message: String(manifest.message || '').slice(0, 200), syncedAt: now.toISOString(), manifest: { ...manifest }, files, ...(dir ? { dir } : {}), ...(Object.keys(skipped).length ? { skipped } : {}) };
+  const set = { commit, message: String(manifest.message || head?.title || '').slice(0, 200), syncedAt: now.toISOString(), manifest: { ...manifest }, files, ...(dir ? { dir } : {}), ...(Object.keys(skipped).length ? { skipped } : {}) };
   const lib = indexLibrary(set);
   if (lib.problems.length) {
     const p = lib.problems[0];

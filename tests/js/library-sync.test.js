@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { manifest } from './helpers/library.js';
 import { indexLibrary } from '../../extension/lib/library.js';
-import { fetchLibrary, libraryUrl, pruneSets, syncFailureShown, syncLibrary, validateManifest } from '../../extension/lib/library-sync.js';
+import { contentCommit, fetchLibrary, gitlabBranchUrl, libraryHost, libraryUrl, pruneSets, syncFailureShown, syncLibrary, validateManifest } from '../../extension/lib/library-sync.js';
 import { registerStorageWriter } from '../../extension/lib/storage.js';
 
 const BASE = 'https://git.example.gov.uk/lib/-/raw/{ref}/';
@@ -24,7 +24,9 @@ function server({ files = {}, manifestOverride, redirectTo } = {}) {
     return { ok: true, status: 200, url, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) };
   };
 }
-const cfg = (extra = {}) => ({ baseUrl: BASE, branch: 'main', auth: 'none', ...extra });
+// Most tests read the library as on a git host Power Loader has no API for: by the commit library.json names.
+// GitLab's own are below.
+const cfg = (extra = {}) => ({ baseUrl: BASE, branch: 'main', auth: 'none', host: 'files', ...extra });
 
 beforeEach(() => { requests = []; });
 
@@ -57,10 +59,14 @@ test('a file with the wrong hash, or that fails validation, rejects the whole se
 });
 
 test('policy can pin a commit, and the library may not redirect elsewhere', async () => {
-  await assert.rejects(fetchLibrary(cfg({ pinCommit: 'abcdef0' }), { fetchFn: server() }), /pinned to abcdef0/);
+  // On a git host, everything is read at the pinned commit, whatever library.json names.
+  await assert.rejects(fetchLibrary(cfg({ pinCommit: 'abcdef0' }), { fetchFn: server() }), /HTTP 404/);
+  assert.ok(requests.every((r) => r.url.includes('/raw/abcdef0/')));
   const pinned = await fetchLibrary(cfg({ pinCommit: manifest.commit }), { fetchFn: server() });
   assert.equal(pinned.commit, manifest.commit);
   assert.match(requests.at(-manifest.files.length - 1).url, new RegExp(`/raw/${manifest.commit}/library.json`));
+  // On a web server, which serves only what it has, another commit is refused.
+  await assert.rejects(fetchLibrary(cfg({ baseUrl: 'https://files.example.gov.uk/lib/', pinCommit: 'abcdef0' }), { fetchFn: webServer() }), /pinned to abcdef0 by policy, but the server offered/);
   await assert.rejects(fetchLibrary(cfg(), { fetchFn: server({ redirectTo: 'https://elsewhere.example/x' }) }), /redirected to another host/);
 });
 
@@ -73,9 +79,12 @@ test('a read token from policy is sent as a bearer header; cookies only when pol
   assert.equal(requests[0].init.headers.Authorization, undefined);
 });
 
-test('manifests with unsafe paths or no commit are refused', () => {
+test('manifests with unsafe paths or a bad commit are refused; the commit may be left out', () => {
   assert.match(validateManifest({ ...manifest, files: [{ path: '../secret.json', sha256: 'a'.repeat(64) }] })[0], /bad entry/);
-  assert.match(validateManifest({ ...manifest, commit: '' })[0], /no commit/);
+  assert.match(validateManifest({ ...manifest, commit: '' })[0], /commit must be 7 to 40 hex digits/);
+  const { commit, ...without } = manifest;
+  assert.ok(commit);
+  assert.deepEqual(validateManifest(without), []);
   assert.equal(libraryUrl('http://localhost:8787/demo/library', 'main', 'library.json'), 'http://localhost:8787/demo/library/library.json');
 });
 
@@ -85,7 +94,7 @@ test('sets kept: current, last known good, and the commit the active case is pin
 });
 
 test('syncLibrary records failures without replacing the last good set, and retires published drafts', async () => {
-  state = { settings: { library: { baseUrl: BASE, branch: 'main' } }, library: { current: 'old1234', sets: { old1234: { commit: 'old1234', files: {} } } } };
+  state = { settings: { library: { baseUrl: BASE, branch: 'main', host: 'files' } }, library: { current: 'old1234', sets: { old1234: { commit: 'old1234', files: {} } } } };
   globalThis.browser = {
     storage: { local: { get: async (k) => structuredClone(Object.fromEntries([k].flat().filter((x) => x in state).map((x) => [x, state[x]]))), set: async (p) => Object.assign(state, structuredClone(p)) } },
     runtime: { id: 'x', onMessage: { addListener() {} } },
@@ -139,7 +148,7 @@ test('a failed timed sync says nothing until the library is a day out of date', 
 
 test('syncLibrary with the commit already held records the sync and keeps the set', async () => {
   const set = await fetchLibrary(cfg(), { fetchFn: server() });
-  state.settings = { library: { baseUrl: BASE, branch: 'main' } };
+  state.settings = { library: { baseUrl: BASE, branch: 'main', host: 'files' } };
   state.library = { current: set.commit, sets: { [set.commit]: set } };
   requests = [];
   const out = await syncLibrary({ fetchFn: server(), auto: true, now: new Date('2026-11-26T10:00:00Z') });
@@ -206,7 +215,7 @@ test('a manifest may name the groups its procedures are listed in, by the id a p
 
 test('a manifest with bad sources is refused by a sync, and the library held is kept', async () => {
   const have = await fetchLibrary(cfg(), { fetchFn: server() });
-  state = { settings: { library: { baseUrl: BASE, branch: 'main' } }, library: { current: have.commit, sets: { [have.commit]: have } } };
+  state = { settings: { library: { baseUrl: BASE, branch: 'main', host: 'files' } }, library: { current: have.commit, sets: { [have.commit]: have } } };
   globalThis.browser = {
     storage: { local: { get: async (k) => structuredClone(Object.fromEntries([k].flat().filter((x) => x in state).map((x) => [x, state[x]]))), set: async (p) => Object.assign(state, structuredClone(p)) } },
     runtime: { id: 'x', onMessage: { addListener() {} } },
@@ -263,7 +272,7 @@ test('a bad procedure, duplicate ids, or a context file that isn’t UTF-8 or is
 });
 
 test('syncLibrary takes a commit with a bad procedure as the current library', async () => {
-  state = { settings: { library: { baseUrl: BASE, branch: 'main' } } };
+  state = { settings: { library: { baseUrl: BASE, branch: 'main', host: 'files' } } };
   globalThis.browser = {
     storage: { local: { get: async (k) => structuredClone(Object.fromEntries([k].flat().filter((x) => x in state).map((x) => [x, state[x]]))), set: async (p) => Object.assign(state, structuredClone(p)) } },
     runtime: { id: 'x', onMessage: { addListener() {} } },
@@ -353,4 +362,116 @@ test('the index of a stored set is cached by its commit and when it was synced, 
   assert.match(libraryAt({ sets: { [set.commit]: old } }, set.commit).procedureProblems[0].errors[0], /sync the library again/);
   assert.deepEqual(libraryAt({ sets: { [set.commit]: set } }, set.commit).procedureProblems, []);
   assert.equal(indexedCount(set.commit), 1, 'only the latest copy of a commit is kept');
+});
+
+// ------------------------------------------------------------------ which commit (docs/plans/library-head-commit.md)
+
+const body = (buf) => ({ arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) });
+const json = (v) => Buffer.from(JSON.stringify(v));
+
+// A web server with no commits: library.json and the files at the address, whatever the commit.
+function webServer({ manifestOverride } = {}) {
+  return async (url, init) => {
+    requests.push({ url, init });
+    const path = new URL(url).pathname.replace(/^\/lib\//, '');
+    return { ok: true, status: 200, url, ...body(path === 'library.json' ? json(manifestOverride || manifest) : demo(path)) };
+  };
+}
+
+const GITLAB = 'https://git.example.gov.uk/casework/lib/-/raw/{ref}/';
+const HEAD = 'c0ffee1234567890abcdef1234567890abcdef12';
+const BRANCH_API = 'https://git.example.gov.uk/api/v4/projects/casework%2Flib/repository/branches/main';
+// GitLab: the branch's head from its API, and files only at a commit. library.json still names a commit, a stale one,
+// as it does when CI can't write the commit it is in.
+function gitlab({ head = HEAD, manifestOverride = { ...manifest, commit: 'dead000' }, branches = { main: head } } = {}) {
+  return async (url, init) => {
+    requests.push({ url, init });
+    const u = new URL(url);
+    const api = /^\/api\/v4\/projects\/casework%2Flib\/repository\/branches\/(.+)$/.exec(u.pathname);
+    if (api) {
+      const id = branches[decodeURIComponent(api[1])];
+      return id ? { ok: true, status: 200, url, ...body(json({ name: api[1], commit: { id, short_id: id.slice(0, 8), title: 'Add the arrears form' } })) } : { ok: false, status: 404, url };
+    }
+    const [, ref, path] = /\/casework\/lib\/-\/raw\/([^/]+)\/(.+)$/.exec(u.pathname);
+    if (!head.startsWith(ref) || ref.length < 7) return { ok: false, status: 404, url };
+    return { ok: true, status: 200, url, ...body(path === 'library.json' ? json(manifestOverride) : demo(path)) };
+  };
+}
+const glCfg = (extra = {}) => ({ baseUrl: GITLAB, branch: 'main', auth: 'none', host: 'auto', ...extra });
+
+test('a GitLab raw-file address is read through GitLab; any other address as files', () => {
+  assert.equal(libraryHost(GITLAB), 'gitlab');
+  assert.equal(libraryHost('https://git.example.gov.uk/casework/lib/-/raw/{ref}/library/'), 'gitlab');
+  assert.equal(libraryHost('https://files.example.gov.uk/lib/'), 'files');
+  assert.equal(libraryHost('https://git.example.gov.uk/casework/lib/raw/{ref}/'), 'files');
+  assert.equal(libraryHost(GITLAB, 'files'), 'files', 'policy decides when it says');
+  assert.equal(libraryHost('https://files.example.gov.uk/{ref}/', 'gitlab'), 'gitlab');
+  assert.equal(gitlabBranchUrl(GITLAB, 'main'), BRANCH_API);
+  assert.equal(gitlabBranchUrl('https://git.example.gov.uk/a/b/c/-/raw/{ref}/lib/', 'release/2'), 'https://git.example.gov.uk/api/v4/projects/a%2Fb%2Fc/repository/branches/release%2F2');
+  assert.throws(() => gitlabBranchUrl('https://git.example.gov.uk/lib/-/raw/{ref}/', 'main'), /isn’t a GitLab raw-file address/);
+});
+
+test('on GitLab, the branch’s head comes from the API, and library.json and every file are read at it', async () => {
+  const set = await fetchLibrary(glCfg(), { fetchFn: gitlab() });
+  assert.equal(set.commit, HEAD.slice(0, 8), 'known by the head, not by the stale commit library.json names');
+  assert.equal(requests[0].url, BRANCH_API);
+  assert.equal(requests[1].url, `https://git.example.gov.uk/casework/lib/-/raw/${HEAD}/library.json`);
+  assert.ok(requests.slice(1).every((r) => r.url.includes(`/raw/${HEAD}/`)));
+  assert.equal(Object.keys(set.files).length, manifest.files.length);
+  assert.equal(requests[0].init.redirect, 'error');
+  // With no message in library.json, the commit's title.
+  const { message, ...plain } = manifest;
+  assert.ok(message);
+  assert.equal((await fetchLibrary(glCfg(), { fetchFn: gitlab({ manifestOverride: plain }) })).message, 'Add the arrears form');
+});
+
+test('on GitLab, a timed sync at the same head reads only the branch and library.json', async () => {
+  const have = await fetchLibrary(glCfg(), { fetchFn: gitlab() });
+  requests = [];
+  assert.deepEqual(await fetchLibrary(glCfg(), { fetchFn: gitlab(), have }), { unchanged: true, commit: HEAD.slice(0, 8) });
+  assert.equal(requests.length, 2);
+  // A new head: a new commit, with each file whose hash is the same reused.
+  const next = 'beef00001234567890abcdef1234567890abcdef';
+  requests = [];
+  const set = await fetchLibrary(glCfg(), { fetchFn: gitlab({ head: next }), have });
+  assert.equal(set.commit, 'beef0000');
+  assert.equal(requests.length, 2, 'nothing changed but the commit');
+});
+
+test('on GitLab, the sign-in goes to the API too, and a missing branch says so', async () => {
+  await fetchLibrary(glCfg({ auth: 'token', token: 'read-token' }), { fetchFn: gitlab() });
+  assert.equal(requests[0].init.headers.Authorization, 'Bearer read-token');
+  requests = [];
+  await fetchLibrary(glCfg({ auth: 'cookies' }), { fetchFn: gitlab() });
+  assert.equal(requests[0].init.credentials, 'include');
+  await assert.rejects(fetchLibrary(glCfg({ branch: 'nope' }), { fetchFn: gitlab() }), /GitLab found no branch “nope”/);
+  const odd = async (url) => ({ ok: true, status: 200, url, ...body(json({ commit: { id: 'main' } })) });
+  await assert.rejects(fetchLibrary(glCfg(), { fetchFn: odd }), /names no commit/);
+});
+
+test('on GitLab, a pinned commit is read without asking for the branch', async () => {
+  const set = await fetchLibrary(glCfg({ pinCommit: HEAD.slice(0, 7) }), { fetchFn: gitlab() });
+  assert.equal(set.commit, HEAD.slice(0, 7));
+  assert.ok(requests.every((r) => r.url.includes(`/raw/${HEAD.slice(0, 7)}/`)));
+});
+
+test('on GitLab, the API is allowed by the library’s own patterns, and asked nothing when they refuse it', async () => {
+  await fetchLibrary(glCfg({ allowed: ['https://git.example.gov.uk/casework/*'] }), { fetchFn: gitlab() });
+  assert.equal(requests[0].url, BRANCH_API);
+  requests = [];
+  await assert.rejects(fetchLibrary(glCfg({ allowed: ['https://git.example.gov.uk/other/*'] }), { fetchFn: gitlab() }), /doesn’t allow this address/);
+  assert.equal(requests.length, 0);
+});
+
+test('on a web server, the commit is made from library.json’s files, as the demo library’s build makes it', async () => {
+  const base = 'https://files.example.gov.uk/lib/';
+  const { commit, ...without } = manifest;
+  const set = await fetchLibrary(cfg({ baseUrl: base, host: 'auto' }), { fetchFn: webServer({ manifestOverride: without }) });
+  assert.equal(set.commit, await contentCommit(manifest));
+  assert.equal(set.commit, commit);
+  // A commit library.json names is no use without {ref} in the address: it is the files that say which.
+  const stale = await fetchLibrary(cfg({ baseUrl: base, host: 'auto' }), { fetchFn: webServer({ manifestOverride: { ...manifest, commit: 'dead000' } }) });
+  assert.equal(stale.commit, commit);
+  // Pinned by the commit library.json names, as before.
+  assert.equal((await fetchLibrary(cfg({ baseUrl: base, pinCommit: commit }), { fetchFn: webServer() })).commit, commit);
 });

@@ -28,7 +28,7 @@ import {
 import { FETCH_LIMITS, FORMATS, failureText, formatOf, judgeDocument, judgeFetched, keyIsPersonal, listAddresses, planRequest } from '../lib/fetch-steps.js';
 import { jsonTree } from './json-tree.js';
 import { hostsLayer } from '../lib/access.js';
-import { flattenSteps, procedureGuidance } from '../lib/procedures.js';
+import { addressFromSystem, confirmVisits, flattenSteps, procedureGuidance } from '../lib/procedures.js';
 import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_REQUESTS, SHAPES, WHEN_IS, caseVars, colourOf, conditionsOf, documentUnknown, REF_LABEL, templateVars } from '../lib/journey.js';
 import { MAX_TEMPLATE, TODAY, mergeKey, templateFields, toBase64 } from '../lib/docx.js';
 import { ANNOTATION_TYPES, STYLE_PRESETS } from '../lib/annotations.js';
@@ -42,7 +42,8 @@ import { runAi } from './privacy.js';
 import { blockedCard } from './caseview.js';
 import { openTemplate } from './templates.js';
 import { procedurePanel, emailNotes, showMissingSteps } from './procedures.js';
-import { assistantTabShown, flowTabs, groundWith } from './assistant.js';
+import { assistantTabShown, flowTabs, groundWith, showFlowTab } from './assistant.js';
+import { asText, flowVisual, procedureVisual, viewSwitch } from './visualise.js';
 import { pressNewFlow, startView } from './start-flow.js';
 import { Refusal } from '../lib/assistant/tools.js';
 import { Button, Paragraph } from '../ui/components.js';
@@ -639,7 +640,10 @@ function libraryFlowCard(context, { path, flow }) {
       Button({ icon: 'play', variant: 'primary', size: 's', 'data-key': `fl-lib-try-${flow.id}`, 'aria-label': `Try ${flow.name || 'Untitled flow'}`, disabled: !!data.case, title: data.case ? 'Finish or discard the open case first, in Casework' : undefined, onclick: () => context.act.tryFlow(flow, { libraryPath: path }) }, 'Try')),
     open ? h('div', { class: 'stack', style: 'gap:4px', 'data-key': `fl-lib-detail-${flow.id}` },
       flow.guidance ? Paragraph({ style: 'white-space:pre-wrap' }, flow.guidance) : null,
-      h('ol', { class: 'stack', style: 'gap:2px' }, steps.map((p) => h('li', {}, h('b', {}, p.name), ` · ${ROLES[p.role]}${p.step?.text ? `: ${p.step.text}` : ''}`)))) : null);
+      viewSwitch(context, `lib-${flow.id}`),
+      asText(context)
+        ? h('ol', { class: 'stack', style: 'gap:2px' }, steps.map((p) => h('li', {}, h('b', {}, p.name), ` · ${ROLES[p.role]}${p.step?.text ? `: ${p.step.text}` : ''}`)))
+        : flowVisual(context, flow, [], { openPage: null, status: false })) : null);
 }
 
 function listView(context) {
@@ -684,7 +688,7 @@ function pageStatus(flow, page, issues) {
   if (page.role === 'email') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, '✓ Written');
   if (page.role === 'document') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, '✓ Template set');
   if (page.role === 'scan') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, `✓ Reads ${plural(readsOf(page).length, 'value')}`);
-  if (page.role === 'guide') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : page.url ? h('span', { class: 'pill ok' }, `✓ ${page.step?.text ? 'With instructions' : 'Address set'}`) : h('span', { class: 'pill warn' }, 'No address yet');
+  if (page.role === 'guide') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : issues.some((i) => i.pageId === page.id && i.code === 'guide-system') ? h('span', { class: 'pill warn' }, 'Check its address') : page.url ? h('span', { class: 'pill ok' }, `✓ ${page.step?.text ? 'With instructions' : 'Address set'}`) : h('span', { class: 'pill warn' }, 'No address yet');
   if (!page.draft) return h('span', { class: 'pill warn' }, 'Not made yet');
   if (mine.length) return h('span', { class: 'pill bad' }, plural(mine.length, 'problem'));
   return h('span', { class: 'pill ok' }, `✓ ${plural(keysOf(page).length, 'field')}, tested`);
@@ -1567,6 +1571,9 @@ function guideEditor(context, flow, page, issues) {
         h('input', { type: 'text', 'data-key': 'fl-page-name', value: page.name, onchange: (e) => changePage(context, (f, p) => renamePage(p, e.target.value)) })),
       Paragraph({ muted: true }, 'Power Loader doesn’t read or fill this page. It shows the caseworker what to do here and where to go next.'),
       page.url ? Paragraph({}, 'Address: ', h('code', {}, page.url), here ? h('span', { class: 'pill ok', style: 'margin-left:6px' }, '✓ This tab') : null) : null,
+      addressFromSystem(page) ? h('div', { class: 'row', 'data-key': 'fl-system-address' },
+        h('span', { class: 'muted' }, 'This is the system’s start page.'),
+        Button({ size: 's', 'data-key': 'fl-system-ok', onclick: () => change(context, (f) => { confirmVisits(f, [page.id]); }, `${page.name}: address checked`) }, 'It’s the right page')) : null,
       here ? null : h('div', { class: 'notice magic stack', style: 'gap:8px' },
         Button({ variant: 'primary', 'data-key': 'fl-bind', style: 'align-self:flex-start', disabled: !onWeb || !!ui.info?.blocked?.navigate, title: ui.info?.blocked?.navigate ? BLOCKED_SITE : undefined, onclick: use }, page.url ? 'Use the current page instead' : 'Use the current page'),
         onWeb && ui.info?.blocked?.navigate ? h('span', { 'data-key': 'fl-blocked' }, `${BLOCKED_SITE}.`) : null,
@@ -2196,7 +2203,8 @@ export function renderFlows(context) {
   // Where the assistant grounds the flow, its tab and the manual editor's are side by side (flowTabs()): the
   // conversation stays on its tab when one of its tools opens a page's editor.
   const manual = (tabs) => (tl && !page ? [timelineEditor(context, flow, tl, issues)] : page ? [pageEditor(context, flow, page, issues)] : overview(context, flow, issues, { back: !tabs, add: addPageCard(context, flow) }));
-  return flowTabs(context, flow, () => manual(true), backToList(context)) || manual(false);
+  const visual = () => flowVisual(context, flow, issues, { openPage: async (id) => { showFlowTab(flow.id, 'manual'); await openAt(flow.id, id); context.act.render(); } });
+  return flowTabs(context, flow, () => manual(true), backToList(context), visual) || manual(false);
 }
 
 // ------------------------------------------------------------------ Build: the page in view

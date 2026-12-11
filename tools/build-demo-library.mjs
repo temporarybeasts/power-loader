@@ -65,7 +65,8 @@ export async function buildManifest({ dir = root, approvedHosts = ['localhost:87
   const format = await libraryFormat(dir);
   const older = top ? await olderFormats(dir) : {};
   for (const n of Object.keys(older)) if (Number(n) >= format) throw new Error(`${dir}: ${older[n]} isn't older than the library's own format, ${format}`);
-  // A static demo has no git history, so the "commit" is derived from the contents.
+  // A static demo has no git history, so the "commit" is derived from the contents, as lib/library-sync.js
+  // contentCommit() derives it. Versions before library.host read it from here, so it stays until they're unsupported.
   const commit = createHash('sha256').update(files.map((f) => `${f.path}:${f.sha256}`).join('\n')).digest('hex').slice(0, 7);
   return {
     schema: 'powerloader-library/1',

@@ -755,6 +755,13 @@ test('New flow, skipped to the name, ✦ described: the steps drafted, previewed
   await sendPreview('the description again');
   await until(() => byKey('fl-start-steps'), 'the steps to check');
   assert.match(byKey('fl-start-steps').textContent, /Read the arrears from the rent account/);
+  // Visualised in the dialog, a button for each step; the steps as text a switch away, which redraws the dialog.
+  assert.ok(byKey('fl-start-steps').querySelector('[data-key^="vis-node-proc-review-"]'), 'the steps as a graph');
+  byKey('vw-review-tab-text').click();
+  await until(() => byKey('fl-start-steps') && !byKey('fl-start-steps').querySelector('.vis'), 'the steps as text');
+  assert.match(byKey('fl-start-steps').textContent, /Read the arrears from the rent account/);
+  byKey('vw-review-tab-visualise').click();
+  await until(() => byKey('fl-start-steps')?.querySelector('.vis'), 'visualised again');
   assert.match(byKey('fl-start-notes').textContent, /The DHP form’s system isn’t named/);
   byKey('fl-start-review-use').click();
   assert.match(await startSent(), /Arrears help/);

@@ -43,7 +43,7 @@ arrears.name = 'Rent arrears recovery';
     p.draft = { kind: 'extract', profile, tested: { ok: true, fields: {}, leaks: [], snapshot: canonical(profile) } };
   }
 }
-const local = { settings: { welcomed: '2026-11-24T09:00:00.000Z' }, flows: [arrears] };
+const local = { settings: { welcomed: '2026-11-24T09:00:00.000Z', stepsView: 'text' }, flows: [arrears] };
 const session = {};
 const area = (data, name) => ({
   get: async (keys) => structuredClone(Object.fromEntries((Array.isArray(keys) ? keys : [keys]).filter((k) => k in data).map((k) => [k, data[k]]))),
@@ -218,4 +218,76 @@ test('a page that two steps clip, each with its own template: on it, the step no
   clip.click();
   await until(() => local.case.clips.some((x) => x.profile?.id === two.profileId), `a clip with ${two.id}’s template`);
   assert.equal(local.case.clips.filter((x) => x.profile?.id === one.profileId).length, 1, 'the first page’s clip isn’t clipped again');
+});
+
+// ------------------------------------------------------------------ Visualise (docs/plans/visualise.md)
+
+const all = (sel) => [...doc.querySelectorAll(sel)];
+
+test('Visualise on the Case tab: the case’s steps as a graph, a step chosen on it opens under it, the steps as text a switch away', async () => {
+  const c = structuredClone(fresh);
+  (await import('../../extension/sidebar/sidebar.js')).ui.view.step = null;
+  await browser.storage.local.set({ case: c });
+  (await until(() => byKey('vw-case-tab-visualise'), 'the switch')).click();
+  await until(() => byKey('steps-visual'), 'the graph');
+  await until(() => local.settings.stepsView === 'visualise', 'the choice kept');
+  assert.equal(byKey('steps-rail'), null, 'not the list as well');
+  const steps = (await import('../../extension/lib/flows.js')).compileFlow(flow).files['steps.json'].steps;
+  const key = `case-${c.id}`;
+  const buttons = all(`[data-key^="vis-node-${key}-"]`);
+  // A button for each step, and one for each of the procedure's 8 decisions: each says what it is.
+  assert.equal(buttons.length, steps.length + 8);
+  assert.match(byKey(`vis-node-${key}-${steps[0].id}`).textContent, /^1 · Visit: .*, to do$/);
+  // The open step, under the graph, with its card: the first, as in the list.
+  const title = () => doc.getElementById('vis-step-title')?.textContent || '';
+  await until(() => title(), 'the open step');
+  assert.match(title(), new RegExp(`^1\\. ${steps[0].name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.ok(byKey('vis-step').querySelector('#step-body'), 'its card');
+  // Choosing another step on the graph opens it there.
+  byKey(`vis-node-${key}-${steps[2].id}`).click();
+  await until(() => title().startsWith('3. '), 'the third step open');
+  assert.equal(byKey(`vis-node-${key}-${steps[2].id}`).getAttribute('aria-current'), 'true');
+  // A question isn't a step: choosing it changes nothing.
+  all(`[data-key^="vis-node-${key}-q"]`)[0].click();
+  await tick();
+  assert.ok(title().startsWith('3. '));
+  // The steps as text, a switch away, and kept.
+  byKey('vw-case-tab-text').click();
+  await until(() => byKey('steps-rail'), 'the list');
+  await until(() => local.settings.stepsView === 'text', 'the choice kept');
+  (await import('../../extension/sidebar/sidebar.js')).ui.view.step = null;
+});
+
+test('Visualise in Build: the flow’s pages grounded or not visited yet, a route, the cases that used it, and a page opened from it', async () => {
+  await browser.storage.local.set({ case: null });
+  // Two cases of this flow have ended: their paths, kept with their logs.
+  const path = (how) => ({ schema: 'powerloader-path/1', flow: flow.id, grounding: how === 'byHand', answers: [], steps: [{ id: flow.pages[0].id, how }, { id: flow.pages[1].id, how: 'done' }] });
+  const ended = (id, how) => ({ schema: 'powerloader-activity/1', case_id: id, forms: '', outcome: 'finished', started: '2026-12-10T09:00:00.000Z', ended: '2026-12-10T10:00:00.000Z', events: [], path: path(how) });
+  await browser.storage.local.set({ processLog: [ended('case-a', 'done'), ended('case-b', 'byHand'), { ...ended('case-c', 'done'), path: { ...path('done'), flow: 'another' } }] });
+  (await until(() => byKey('mode-build'), 'Build')).click();
+  // The tab is on one of the flow's pages: Build opens the flow at it.
+  (await until(() => byKey('fv-tab-visualise'), 'its Visualise tab')).click();
+  await until(() => byKey('vis-flow'), 'the graph');
+  const routes = routesOfFlow(local.flows[0]);
+  assert.match(byKey('vis-route').closest('label').textContent, new RegExp(`^Routes: ${routes.filter((r) => r.grounded).length} of ${routes.length} grounded`));
+  // Each page's button says whether it is grounded or not visited yet.
+  const key = `flow-${flow.id}`;
+  const notVisited = routes.find((r) => !r.grounded).pages.find((id) => !routes.some((r) => r.grounded && r.pages.includes(id)));
+  assert.match(byKey(`vis-node-${key}-${notVisited}`).textContent, /, Not visited yet$/);
+  assert.match(byKey(`vis-node-${key}-${flow.pages[0].id}`).textContent, /, Grounded$/);
+  // A route chosen, then the cases: only this flow's two.
+  const pick = (k, v) => { const el = byKey(k); el.value = v; el.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  pick('vis-route', routes[0].key);
+  await until(() => byKey('vis-route').value === routes[0].key, 'a route chosen');
+  await until(() => byKey('vis-cases'), 'the cases');
+  assert.deepEqual([...byKey('vis-cases').options].map((o) => o.textContent), ['Don’t show cases', 'All 2 cases', '10 Dec · finished · grounded a route · by hand', '10 Dec · finished']);
+  pick('vis-cases', 'all');
+  await until(() => byKey('vis-cases').value === 'all', 'every case');
+  // A page chosen: its words whole, and the way to it in the Flow builder.
+  const p = local.flows[0].pages.find((x) => x.role === 'input');
+  byKey(`vis-node-${key}-${p.id}`).click();
+  await until(() => byKey('vis-detail'), 'the page chosen');
+  assert.ok(text('vis-detail').includes(p.step.text), 'its words whole');
+  byKey('vis-open-page').click();
+  await until(() => byKey('fv-tab-manual')?.getAttribute('aria-selected') === 'true' && byKey('fl-page-name')?.value === p.name, 'its editor in the Flow builder');
 });

@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { buildDoc, fakeValue, filterBatch, filterSettings, newSession, placeholder } from '../../extension/lib/page-filter.js';
 import { effectiveSettings } from '../../extension/lib/privacy-detect.js';
+import { eventually } from '../tools/test-time.mjs';
 
 const settings = effectiveSettings({}, {});
 const run = (segments, more = {}) => {
@@ -97,7 +98,6 @@ test('made-up details: the same every time, in the same shape, never the real va
 // ------------------------------------------------------------------ in the page
 
 const script = readFileSync(new URL('../../extension/lib/filter-page.js', import.meta.url), 'utf8');
-const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const windows = [];
 after(() => windows.forEach((w) => w.close()));
 
@@ -137,8 +137,8 @@ test('in the page: covered at once, then shown with placeholders; scripts and hi
   assert.equal(doc.querySelector('h1').textContent, '▒▒▒▒▒▒ ▒▒▒▒▒▒▒▒▒');
   assert.equal(doc.title, '▒▒▒▒▒▒ ▒▒▒▒▒▒▒▒▒');
   assert.equal(doc.querySelector('#a').getAttribute('title'), '▒▒▒▒▒ ▒▒▒ ▒▒▒▒▒▒▒▒▒');
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]'));
+  await eventually(() => assert.ok(doc.querySelector('#team').hasAttribute('data-powerloader-clear')));
   assert.equal(doc.title, 'Maria: [NI number 1]');
   assert.equal(doc.querySelector('#p').textContent, 'Phone [Phone 1], email [Email 1].');
   assert.equal(doc.querySelector('#a').getAttribute('title'), 'Notes for [NI number 1]');
@@ -161,8 +161,7 @@ test('in the page: covered at once, then shown with placeholders; scripts and hi
 
 test('in the page: with links not kept, addresses and data attributes are filtered too, form values never', async () => {
   const { doc } = page(HTML, { filter: { on: true, preserveLinks: false } });
-  await tick();
-  assert.equal(doc.querySelector('#a').getAttribute('href'), '/clients/[NI number 1]/notes');
+  await eventually(() => assert.equal(doc.querySelector('#a').getAttribute('href'), '/clients/[NI number 1]/notes'));
   assert.equal(doc.querySelector('#a').getAttribute('data-ref'), '[NI number 1]');
   assert.equal(doc.querySelector('#hid').value, 'QQ123456C');
   assert.equal(doc.querySelector('#ni').value, 'QQ123456C');
@@ -170,27 +169,26 @@ test('in the page: with links not kept, addresses and data attributes are filter
 
 test('in the page: made-up details, and a change of setting filters the page again from what the site wrote', async () => {
   const { doc, set } = page(HTML, { filter: { on: true, show: 'fake' } });
-  await tick();
-  const made = doc.querySelector('h1').textContent;
-  assert.match(made, /^Client QQ\d{6}[A-D]$/);
+  const made = await eventually(() => {
+    const h1 = doc.querySelector('h1').textContent;
+    assert.match(h1, /^Client QQ\d{6}[A-D]$/);
+    return h1;
+  });
   assert.notEqual(made, 'Client QQ123456C');
   set({ on: true, show: 'placeholder' });
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]'));
   set({ on: false });
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client QQ123456C');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client QQ123456C'));
   assert.equal(doc.title, 'Maria: QQ123456C');
   assert.equal(doc.querySelector('#a').getAttribute('title'), 'Notes for QQ123456C');
   assert.equal(doc.documentElement.getAttribute('data-powerloader-filter'), 'off');
   set({ on: true });
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]'));
 });
 
 test('in the page: text the page writes later is covered in the same turn, then filtered', async () => {
   const { doc } = page(HTML);
-  await tick();
+  await eventually(() => assert.equal(doc.querySelector('#p').textContent, 'Phone [Phone 1], email [Email 1].'));
   const p = doc.querySelector('#p');
   p.firstChild.nodeValue = 'Mobile 07700 900999 or ';
   const li = doc.createElement('p');
@@ -199,9 +197,10 @@ test('in the page: text the page writes later is covered in the same turn, then 
   await Promise.resolve(); // the observer runs before anything could be painted
   assert.equal(li.textContent, '▒▒▒ ▒▒ ▒▒▒▒▒▒ ▒▒▒▒▒▒▒▒▒');
   assert.equal(p.firstChild.nodeValue, '▒▒▒▒▒▒ ▒▒▒▒▒ ▒▒▒▒▒▒ ▒▒ ');
-  await tick();
-  assert.equal(li.textContent, 'New NI number [NI number 2]');
-  assert.equal(p.firstChild.nodeValue, 'Mobile [Phone 2] or ');
+  await eventually(() => {
+    assert.equal(li.textContent, 'New NI number [NI number 2]');
+    assert.equal(p.firstChild.nodeValue, 'Mobile [Phone 2] or ');
+  });
   // Text already read is shown at once when the page writes it again.
   const again = doc.createElement('p');
   again.textContent = 'New NI number QQ654321A';
@@ -212,40 +211,35 @@ test('in the page: text the page writes later is covered in the same turn, then 
 
 test('in the page: a box’s value set by the page, or filled in by Power Loader, is covered', async () => {
   const { doc, w } = page(HTML);
-  await tick();
   const team = doc.querySelector('#team');
+  await eventually(() => assert.ok(team.hasAttribute('data-powerloader-clear')));
   team.value = 'QQ111111A';
-  await tick(150);
-  assert.ok(!team.hasAttribute('data-powerloader-clear'), 'covered once the page put an NI number in it');
+  await eventually(() => assert.ok(!team.hasAttribute('data-powerloader-clear'), 'covered once the page put an NI number in it'));
   team.value = 'Benefits';
   team.dispatchEvent(new w.Event('input', { bubbles: true }));
-  await tick();
-  assert.ok(team.hasAttribute('data-powerloader-clear'), 'uncovered when it holds nothing personal');
+  await eventually(() => assert.ok(team.hasAttribute('data-powerloader-clear'), 'uncovered when it holds nothing personal'));
   assert.equal(team.value, 'Benefits');
 });
 
 test('in the page: with no sidebar the text stays covered, until one answers or you show it as it is', async () => {
   let open = false;
   const { doc, state } = page(HTML, { reply: (msg) => (open ? { out: filterBatch(msg.segments, buildDoc(msg.segments), { settings, session: state.session }).out } : undefined) });
-  await tick();
+  await eventually(() => assert.ok(doc.querySelector('[data-powerloader-filter-ui]'), 'the page says what it is waiting for'));
   assert.equal(doc.querySelector('h1').textContent, '▒▒▒▒▒▒ ▒▒▒▒▒▒▒▒▒');
-  assert.ok(doc.querySelector('[data-powerloader-filter-ui]'), 'the page says what it is waiting for');
   open = true;
   state.wake({ type: 'powerloader:filterWake' });
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]'));
 });
 
 test('in the page: a page the site rules block is shown as it is', async () => {
   const { doc } = page(HTML, { reply: () => ({ skip: 'rules' }) });
-  await tick();
-  assert.equal(doc.querySelector('h1').textContent, 'Client QQ123456C');
+  await eventually(() => assert.equal(doc.querySelector('h1').textContent, 'Client QQ123456C'));
   assert.equal(doc.documentElement.getAttribute('data-powerloader-filter'), 'off');
 });
 
 test('Power Loader reads what the site wrote, and the page is covered again in the same turn', async () => {
   const { w, doc } = page(HTML);
-  await tick();
+  await eventually(() => assert.equal(doc.querySelector('#p').textContent, 'Phone [Phone 1], email [Email 1].'));
   const read = w.PowerLoaderFilter.withOriginals(() => ({ h1: doc.querySelector('h1').textContent, title: doc.title, tip: doc.querySelector('#a').title }));
   assert.deepEqual(read, { h1: 'Client QQ123456C', title: 'Maria: QQ123456C', tip: 'Notes for QQ123456C' });
   assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
@@ -260,8 +254,7 @@ test('Power Loader reads what the site wrote, and the page is covered again in t
   assert.match(text, /07700 900123/);
   assert.match(text, /maria@example\.org/);
   assert.equal(doc.querySelector('h1').textContent, 'Client [NI number 1]');
-  await tick();
-  assert.equal(doc.querySelector('#p').textContent, 'Phone [Phone 1], email [Email 1].');
+  await eventually(() => assert.equal(doc.querySelector('#p').textContent, 'Phone [Phone 1], email [Email 1].'));
 });
 
 test('the page’s text joins a table row’s cells with tabs, so a date of birth is found in its column', async () => {

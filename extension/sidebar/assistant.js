@@ -266,6 +266,8 @@ async function openAssistant(context, flow, { resumed = false } = {}) {
     const r = await quietly(() => session.start());
     if (asUi.session !== session) return;
     if (!session.started) { ended(r.why || 'The assistant didn’t start', !!r.noTools); return; }
+    // The case's path, when it ends, says a route was grounded with it (lib/visualise.js).
+    if (g?.caseId) await updateCase(g.caseId, (c) => { c.grounding = true; }).catch(() => {});
   } catch (e) {
     if (asUi.flowId === flow.id) ended(`The assistant couldn’t start: ${describeError(e)}`, true);
     return;
@@ -606,34 +608,43 @@ function stillToDo(flow) {
 }
 
 /**
- * A flow's view in Build, given its manual editor (the overview, a page's or a timeline's editor). Where the
- * assistant can ground the flow, it is two tabs: ✦ Assistant, chosen while a conversation is open, and Build by
- * hand, chosen otherwise. manual(): the manual editor, drawn only on its tab. above: what goes over the tabs (the
- * way back to all flows). null where the flow has no assistant's tab.
+ * A flow's view in Build, given its manual editor (the overview, a page's or a timeline's editor), as tabs: ✦ Assistant
+ * where the assistant can ground the flow (chosen while a conversation is open), the Flow builder (chosen otherwise),
+ * and Visualise, the flow as a graph. manual() and visual() draw only on their own tab. above: what goes over the
+ * tabs (the way back to all flows).
  */
-export function flowTabs(context, flow, manual, above = null) {
-  if (!tabbed(context, flow)) return null;
+export function flowTabs(context, flow, manual, above = null, visual = null) {
+  const withAssistant = tabbed(context, flow);
   const open = asUi.flowId === flow.id;
-  const selected = asUi.view?.flowId === flow.id ? asUi.view.tab : open ? 'assistant' : 'manual';
+  let selected = asUi.view?.flowId === flow.id ? asUi.view.tab : open && withAssistant ? 'assistant' : 'manual';
+  if ((selected === 'assistant' && !withAssistant) || (selected === 'visualise' && !visual)) selected = 'manual';
+  const tabs = [
+    withAssistant ? { key: 'assistant', label: '✦ Assistant', badge: selected === 'assistant' ? null : asUi.pending ? 'asks you' : open && asUi.session?.busy ? 'working' : null } : null,
+    { key: 'manual', label: 'Flow builder' },
+    visual ? { key: 'visualise', label: 'Visualise' } : null,
+  ].filter(Boolean);
+  if (tabs.length < 2) return null;
   return [
     above,
     tabList({
-      id: 'fv', label: 'How you build this flow', selected, className: 'tabs fv-tabs',
-      tabs: [{ key: 'assistant', label: '✦ Assistant', badge: selected === 'assistant' ? null : asUi.pending ? 'asks you' : open && asUi.session?.busy ? 'working' : null }, { key: 'manual', label: 'Flow builder' }],
+      id: 'fv', label: 'How you build this flow', selected, className: 'tabs fv-tabs', tabs,
       onSelect: (tab) => { showTab(flow.id, tab); context.act.render(); void context.act.syncPage?.(); },
     }),
-    tabPanel('fv', selected, h('div', { class: 'stack' }, selected === 'assistant' ? assistantTab(context, flow) : manual())),
+    tabPanel('fv', selected, h('div', { class: 'stack' }, selected === 'assistant' ? assistantTab(context, flow) : selected === 'visualise' ? visual() : manual())),
   ];
 }
 
+/** Show one of a flow's tabs in Build: 'assistant', 'manual' or 'visualise'. */
+export const showFlowTab = (flowId, tab) => showTab(flowId, tab);
+
 /**
- * Is the flow's ✦ Assistant tab the one showing? The page's outlines and pick mode are the flow builder's: while the
- * assistant's tab shows, they are taken off the page, so what the assistant read or tested isn't left marked.
+ * Is the flow's ✦ Assistant tab, or its Visualise tab, the one showing? The page's outlines and pick mode are the flow
+ * builder's: while another tab shows, they are taken off the page, so what the assistant read or tested isn't left marked.
  */
 export function assistantTabShown(context, flow) {
-  if (!flow || !tabbed(context, flow)) return false;
+  if (!flow) return false;
   const selected = asUi.view?.flowId === flow.id ? asUi.view.tab : asUi.flowId === flow.id ? 'assistant' : 'manual';
-  return selected === 'assistant';
+  return selected === 'visualise' || (selected === 'assistant' && tabbed(context, flow));
 }
 
 // Grounding with the open case: the case's answers so far, in the procedure's words, and the way back to it.

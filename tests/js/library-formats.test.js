@@ -106,7 +106,7 @@ test('the demo library keeps format 1 under older/1/, and a version that reads o
   // The root's files never include an older format's.
   assert.ok(built['library.json'].files.every((f) => !f.path.startsWith('older/')));
 
-  const cfg = { baseUrl: 'https://git.example.gov.uk/lib/-/raw/{ref}/', branch: 'main', auth: 'none' };
+  const cfg = { baseUrl: 'https://git.example.gov.uk/lib/-/raw/{ref}/', branch: 'main', auth: 'none', host: 'files' };
   const now = serve(built);
   const set = await fetchLibrary(cfg, { fetchFn: now.fetchFn });
   assert.equal(set.dir, undefined);
