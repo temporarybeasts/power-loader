@@ -20,7 +20,7 @@ import {
   addField, addLink, addPage, addSeries, addTimeline, applyFormAnswer, applyPageAnswer, applyStepsAnswer, bindPage, contract, exportBlocked, exportedNow, exportFlow, flowFileName, flowLib,
   choosesFrom, setChoose, copyLibraryFlow, libraryFlow, flowFromLibrary, flowReady, flowSnapshot, guessType, importFlow, journeyOf, startable, keysOf, linkUrl, linkVars, mapPick, moveStep, newFlow, pageAddress, pageMatches, pageOf, pagesOf,
   boundChecked, failedKeys, keepEmailPart, removeCondition, removeField, removeLink, removePage, removeSeries, removeTimeline, renamePage, ROLES, SERIES_KINDS, seriesSpec, setField, setLink, setRequired, setSeries, setStepText, setStepWhen,
-  addRead, readsOf, removeRead, setEmail, setRead, addNote, notable, notesOf, removeNote, setNote, setAutoClipDelay,
+  addRead, readsOf, removeRead, setDocument, setEmail, setRead, addNote, notable, notesOf, removeNote, setNote, setAutoClipDelay,
   splitRowSelector, testCurrent, timelineOf, unmapKey, validateFlow, routesOfFlow,
   addRequest, addListRequest, isListRequest, linkLists, setShow, fetchedNow, recordFetchedTest, removeRequest, requestPreview, requestUrl, requestsOf, setRequest, setThen, stepPagesOf, thenUrl,
   bindJsonPage, readsJson,
@@ -29,7 +29,8 @@ import { FETCH_LIMITS, FORMATS, failureText, formatOf, judgeDocument, judgeFetch
 import { jsonTree } from './json-tree.js';
 import { hostsLayer } from '../lib/access.js';
 import { flattenSteps, procedureGuidance } from '../lib/procedures.js';
-import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_REQUESTS, SHAPES, WHEN_IS, caseVars, colourOf, conditionsOf, REF_LABEL, templateVars } from '../lib/journey.js';
+import { CLIP_DELAYS, COLOURS, MAX_CONDITIONS, MAX_REQUESTS, SHAPES, WHEN_IS, caseVars, colourOf, conditionsOf, documentUnknown, REF_LABEL, templateVars } from '../lib/journey.js';
+import { MAX_TEMPLATE, mergeKey, templateFields, toBase64 } from '../lib/docx.js';
 import { ANNOTATION_TYPES, STYLE_PRESETS } from '../lib/annotations.js';
 import { noteState } from './annotate.js';
 import { parseSnapshot } from '../lib/ai/snapshot.js';
@@ -666,7 +667,7 @@ function listView(context) {
         h('span', { class: 'nm' }, f.name || 'Untitled flow'),
         f.copiedFrom ? h('span', { class: 'meta', 'data-key': `fl-copied-${f.id}` }, `Copied from your library (commit ${f.copiedFrom.commit})`) : null,
         f.procedure ? h('span', { class: 'meta', 'data-key': `fl-procedure-${f.id}` }, f.procedure.from === 'described' ? 'Drafted with the ✦ assistant from your description' : `From the procedure ${f.procedure.name || f.procedure.id}`) : null,
-        h('span', { class: 'meta' }, `${plural(pagesOf(f, 'output').length, 'form')} to fill · ${plural(pagesOf(f, 'input').length, 'page')} to clip${pagesOf(f, 'guide').length ? ` · ${plural(pagesOf(f, 'guide').length, 'page')} to visit` : ''}${pagesOf(f, 'scan').length ? ` · ${plural(pagesOf(f, 'scan').length, 'screenshot')} to read` : ''}${pagesOf(f, 'email').length ? ` · ${plural(pagesOf(f, 'email').length, 'email')}` : ''}${pagesOf(f, 'fetch').length ? ` · ${plural(pagesOf(f, 'fetch').length, 'fetch step')}` : ''} · ${plural(Object.keys(f.fields).length, 'field')}`),
+        h('span', { class: 'meta' }, `${plural(pagesOf(f, 'output').length, 'form')} to fill · ${plural(pagesOf(f, 'input').length, 'page')} to clip${pagesOf(f, 'guide').length ? ` · ${plural(pagesOf(f, 'guide').length, 'page')} to visit` : ''}${pagesOf(f, 'scan').length ? ` · ${plural(pagesOf(f, 'scan').length, 'screenshot')} to read` : ''}${pagesOf(f, 'email').length ? ` · ${plural(pagesOf(f, 'email').length, 'email')}` : ''}${pagesOf(f, 'document').length ? ` · ${plural(pagesOf(f, 'document').length, 'document')}` : ''}${pagesOf(f, 'fetch').length ? ` · ${plural(pagesOf(f, 'fetch').length, 'fetch step')}` : ''} · ${plural(Object.keys(f.fields).length, 'field')}`),
         h('span', { class: 'acts' },
           h('span', { class: `pill ${errors ? 'bad' : 'ok'}` }, errors ? plural(errors, 'problem') : exportedNow(f) ? '✓ Exported' : '✓ Ready'),
           Button({ icon: 'edit', variant: 'primary', size: 's', 'data-key': `fl-open-${f.id}`, 'aria-label': `Edit ${f.name || 'Untitled flow'}`, onclick: async () => { await openAt(f.id); context.act.refresh(); } }, 'Edit')));
@@ -681,6 +682,7 @@ function pageStatus(flow, page, issues) {
   const mine = issues.filter((i) => i.pageId === page.id && i.level === 'error');
   if (page.role === 'fetch') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : requestsOf(page).length ? h('span', { class: 'pill ok' }, `✓ Fetches ${plural(requestsOf(page).length, 'page')}`) : h('span', { class: 'pill warn' }, 'Fetches nothing yet');
   if (page.role === 'email') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, '✓ Written');
+  if (page.role === 'document') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, '✓ Template set');
   if (page.role === 'scan') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : h('span', { class: 'pill ok' }, `✓ Reads ${plural(readsOf(page).length, 'value')}`);
   if (page.role === 'guide') return mine.length ? h('span', { class: 'pill bad' }, plural(mine.length, 'problem')) : page.url ? h('span', { class: 'pill ok' }, `✓ ${page.step?.text ? 'With instructions' : 'Address set'}`) : h('span', { class: 'pill warn' }, 'No address yet');
   if (!page.draft) return h('span', { class: 'pill warn' }, 'Not made yet');
@@ -694,7 +696,7 @@ function pageList(context, flow, role, issues) {
   return h('div', { class: 'stack', style: 'gap:6px' },
     pages.map((p) => h('div', { class: 'fcard flow' },
       h('span', { class: 'nm' }, p.name),
-      h('span', { class: 'meta' }, p.role === 'fetch' ? `${requestsOf(p).map((r) => r.name).join(', ') || 'No pages yet'}${p.url ? ` · from ${p.url.replace(/^https?:\/\//, '')}` : ''}` : p.role === 'email' ? (p.email?.subject ? `Subject: ${p.email.subject}` : 'No subject yet') : p.role === 'scan' ? (readsOf(p).map((r) => (r.key === 'ref' ? REF_LABEL : flow.fields[r.key]?.label || r.key)).join(', ') || 'Reads nothing yet') : p.url ? p.url.replace(/^https?:\/\//, '') : 'No page chosen yet', p.draft ? ` · ${plural(keysOf(p).length, 'field')}` : '', p.step?.links?.length ? ` · ${plural(p.step.links.length, 'link')}` : ''),
+      h('span', { class: 'meta' }, p.role === 'fetch' ? `${requestsOf(p).map((r) => r.name).join(', ') || 'No pages yet'}${p.url ? ` · from ${p.url.replace(/^https?:\/\//, '')}` : ''}` : p.role === 'email' ? (p.email?.subject ? `Subject: ${p.email.subject}` : 'No subject yet') : p.role === 'document' ? (p.document?.template ? `Template: ${p.document.template.name}` : 'No template yet') : p.role === 'scan' ? (readsOf(p).map((r) => (r.key === 'ref' ? REF_LABEL : flow.fields[r.key]?.label || r.key)).join(', ') || 'Reads nothing yet') : p.url ? p.url.replace(/^https?:\/\//, '') : 'No page chosen yet', p.draft ? ` · ${plural(keysOf(p).length, 'field')}` : '', p.step?.links?.length ? ` · ${plural(p.step.links.length, 'link')}` : ''),
       h('span', { class: 'acts' }, pageStatus(flow, p, issues),
         ['input', 'output'].includes(p.role) ? Button({ variant: 'link', size: 's', 'data-key': `fl-tpl-${p.id}`, 'aria-label': `The template for ${p.name}`, onclick: () => openTemplate(context, { flow, page: p }) }, 'Template') : null,
         Button({ icon: 'edit', variant: 'primary', size: 's', 'data-key': `fl-page-${p.id}`, 'aria-label': `Edit ${p.name}`, onclick: async () => { await openAt(flow.id, p.id); context.act.refresh(); } }, 'Edit')))),
@@ -703,6 +705,7 @@ function pageList(context, flow, role, issues) {
     }, role === 'output' ? 'Add another form to fill' : role === 'input' ? 'Add another page to clip'
       : role === 'fetch' ? (pages.length ? 'Add another fetch step' : 'Add a fetch step')
       : role === 'email' ? (pages.length ? 'Add another email' : 'Add an email to send')
+      : role === 'document' ? (pages.length ? 'Add another document' : 'Add a document to make')
         : role === 'scan' ? (pages.length ? 'Add another screenshot to read' : 'Add a screenshot to read')
           : pages.length ? 'Add another page to visit' : 'Add a page to visit'));
 }
@@ -819,6 +822,9 @@ function overview(context, flow, issues, { back = true, add = null } = {}) {
     h('div', { class: 'sec-title' }, h('span', {}, '6. Pages to fetch'), h('span', {}, 'optional')),
     Paragraph({ muted: true }, 'Pages the caseworker doesn’t need to open: when they press the step’s button on its page, Power Loader fetches them from the same system, reads each with its page’s template and adds the values to the case.'),
     pageList(context, flow, 'fetch', issues),
+    h('div', { class: 'sec-title' }, h('span', {}, '7. Documents to make'), h('span', {}, 'optional')),
+    Paragraph({ muted: true }, 'A Word document, such as a letter, filled in from the case’s values from a template you give. The caseworker saves it on their computer, to check and send.'),
+    pageList(context, flow, 'document', issues),
     contractTable(context, flow),
     stepsSection(context, flow, issues),
     timelinesSection(context, flow, issues),
@@ -1032,6 +1038,7 @@ function pageEditorBody(context, flow, page, issues) {
   if (page.role === 'guide') return guideEditor(context, flow, page, issues);
   if (page.role === 'email') return offPageEditor(context, flow, page, issues, emailCard(context, flow, page));
   if (page.role === 'scan') return offPageEditor(context, flow, page, issues, scanCard(context, flow, page));
+  if (page.role === 'document') return offPageEditor(context, flow, page, issues, documentCard(context, flow, page));
   if (page.role === 'fetch') return fetchEditor(context, flow, page, issues);
   if (readsJson(page)) return jsonEditor(context, flow, page, issues);
   const { ui, act } = context;
@@ -1653,6 +1660,47 @@ function emailCard(context, flow, page) {
     Paragraph({ muted: true }, `Names it can use: ${VAR_HINT(flow)}. Dates and amounts are written as a person reads them.`));
 }
 
+// A document step's Word template, read here for the names it uses, kept in the flow; and its file's name.
+async function attachTemplate(context, file) {
+  if (!file) return;
+  try {
+    if (file.size > MAX_TEMPLATE) throw new Error(`${file.name} is over ${MAX_TEMPLATE / 1_000_000} MB. Take large pictures out of it, or make it smaller, and try again`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { names, merge } = await templateFields(bytes);
+    await changePage(context, (f, p) => setDocument(p, { template: { name: file.name, data: toBase64(bytes), uses: names, merge } }), `${file.name} is the template`);
+  } catch (e) { announce(`Couldn’t use ${file.name}: ${describeError(e)}`, { error: true }); }
+}
+
+function documentCard(context, flow, page) {
+  const d = page.document || {};
+  const t = d.template;
+  const inputId = `fl-doc-file-${page.id}`;
+  const nameId = `fl-doc-name-${page.id}`;
+  const unknown = documentUnknown(d, flow.fields);
+  const label = (k) => (k === 'ref' ? REF_LABEL : flow.fields[k]?.label || k);
+  const used = t ? [...t.uses.map((n) => ({ text: `{${n}}`, key: n === 'ref' || flow.fields[n] ? n : null })), ...t.merge.map((n) => ({ text: `«${n}»`, key: mergeKey(n, flow.fields) }))] : [];
+  return h('div', { class: 'stack', style: 'gap:6px' },
+    Paragraph({ muted: true }, 'In Word, write {field} where a value goes, such as Dear {title} {lastName}, or use Mailings › Insert Merge Field with a field’s name. On the Case tab the caseworker makes the document from the case and saves it on their computer. Power Loader doesn’t send it.'),
+    h('div', { class: 'field' },
+      h('span', {}, 'Template'),
+      t ? h('div', { class: 'row', style: 'gap:8px' },
+        h('b', { 'data-key': 'fl-doc-template' }, t.name), h('span', { class: 'muted' }, `${Math.max(1, Math.round(t.size / 1000))} KB`),
+        Button({ size: 's', 'data-key': 'fl-doc-replace', onclick: () => document.getElementById(inputId)?.click() }, 'Replace…'),
+        Button({ variant: 'link', size: 's', 'data-key': 'fl-doc-remove', onclick: () => changePage(context, (f, p) => setDocument(p, { template: null }), 'Template taken off') }, 'Remove'))
+        : Button({ icon: 'upload', 'data-key': 'fl-doc-choose', style: 'align-self:flex-start', onclick: () => document.getElementById(inputId)?.click() }, 'Choose a Word template…'),
+      h('input', { type: 'file', id: inputId, accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', hidden: true, 'aria-label': 'Word template', onchange: (e) => { const f = e.target.files?.[0]; e.target.value = ''; attachTemplate(context, f); } })),
+    t ? (used.length
+      ? h('div', { class: 'stack', style: 'gap:2px', 'data-key': 'fl-doc-uses' },
+        h('span', { class: 'muted' }, 'It fills in:'),
+        h('ul', { style: 'margin:0;padding-left:18px' }, used.map((u) => h('li', {}, u.text, ' ', u.key ? h('span', { class: 'muted' }, `· ${label(u.key)}`) : h('span', { class: 'pill bad' }, 'not a field')))))
+      : Paragraph({ class: 'notice warn', 'data-key': 'fl-doc-none' }, 'The template has no {field} or merge field in it, so every document will be the same. Put {field} where each value goes.')) : null,
+    unknown.merge.length || unknown.names.length ? Paragraph({ muted: true }, 'A name that isn’t a field is left in the document as it is. Add the field to the flow, or correct the name in the template and choose it again.') : null,
+    h('div', { class: 'field' },
+      h('label', { for: nameId }, 'File name'),
+      h('span', { class: 'hint', id: `${nameId}-hint` }, `What the document is called when it is saved, with {field} for a value. Leave it empty for the template’s name and the case reference. Names it can use: ${VAR_HINT(flow)}.`),
+      draftInput(nameId, { id: nameId, type: 'text', 'aria-describedby': `${nameId}-hint`, value: d.filename || '', placeholder: 'e.g. {ref} {lastName} letter', onchange: (ev) => changePage(context, (f, p) => setDocument(p, { filename: ev.target.value }), 'File name saved') })));
+}
+
 // What a screenshot step reads: each value is the text after its label, or the first text with its shape.
 function scanCard(context, flow, page) {
   const reads = readsOf(page);
@@ -1692,7 +1740,7 @@ const VAR_HINT = (flow) => linkVars(flow).map((k) => `{${k}}`).join(' ');
  */
 function chooseEditor(context, flow, page) {
   const next = choosesFrom(flow, page);
-  const options = flow.pages.filter((p) => p.id !== page.id && p.role !== 'email' && p.role !== 'scan' && !p.parent);
+  const options = flow.pages.filter((p) => p.id !== page.id && !['email', 'scan', 'document'].includes(p.role) && !p.parent);
   return h('div', { class: 'card stack', style: 'gap:6px' },
     h('label', { class: 'row', style: 'gap:6px' },
       h('input', {
@@ -1702,7 +1750,7 @@ function chooseEditor(context, flow, page) {
           // The page after this one in the order is the likely one: the case page.
           const order = journeyOf(f);
           const after = order[order.findIndex((x) => x.id === p.id) + 1];
-          setChoose(p, (after && after.role !== 'email' && after.role !== 'scan' ? after : options[0])?.id || null);
+          setChoose(p, (after && !['email', 'scan', 'document'].includes(after.role) ? after : options[0])?.id || null);
         }, e.target.checked ? 'This page is where the caseworker chooses the case' : 'Saved'),
       }),
       'This page is where the caseworker chooses the case'),
@@ -1819,7 +1867,7 @@ function stepEditor(context, flow, page) {
     h('span', { class: 'muted' }, 'Shown on the Case tab when they reach this step, with the links. Write it so they don’t need the written guidance again.'),
     h('label', { class: 'sr', for: `fl-step-${page.id}` }, `Instructions for ${page.name}`),
     whenEditor(context, flow, page),
-    draftInput(`fl-step-${page.id}`, { id: `fl-step-${page.id}`, rows: 4, value: st.text || '', placeholder: page.role === 'guide' ? 'e.g. Pick the oldest case marked “New”, note its case number, and open the client.' : page.role === 'email' ? 'e.g. Attach the signed form before you send it.' : page.role === 'scan' ? 'e.g. Open the case in CaseWorks, then snip the header with the case reference.' : page.role === 'input' ? 'e.g. Check the address matches the referral, then clip the page.' : 'e.g. Fill the form, check every box, then submit it.', onchange: (e) => changePage(context, (f, p) => setStepText(p, e.target.value), 'Instructions saved') }, 'textarea'),
+    draftInput(`fl-step-${page.id}`, { id: `fl-step-${page.id}`, rows: 4, value: st.text || '', placeholder: page.role === 'guide' ? 'e.g. Pick the oldest case marked “New”, note its case number, and open the client.' : page.role === 'email' ? 'e.g. Attach the signed form before you send it.' : page.role === 'document' ? 'e.g. Print it on headed paper, sign it and post it.' : page.role === 'scan' ? 'e.g. Open the case in CaseWorks, then snip the header with the case reference.' : page.role === 'input' ? 'e.g. Check the address matches the referral, then clip the page.' : 'e.g. Fill the form, check every box, then submit it.', onchange: (e) => changePage(context, (f, p) => setStepText(p, e.target.value), 'Instructions saved') }, 'textarea'),
     h('h4', {}, 'Links to the next step'),
     (st.links || []).length ? (st.links || []).map(linkRow) : Paragraph({ muted: true }, 'No links yet. A link can open another page of the flow, or any address with values from the case in it.'),
     Button({ icon: 'plus', variant: 'link', size: 's', 'data-key': 'fl-ln-add', style: 'align-self:flex-start', onclick: () => changePage(context, (f, p) => { const next = journeyOf(f)[journeyOf(f).findIndex((x) => x.id === p.id) + 1]; addLink(p, next ? { to: next.id, url: '' } : {}); }, 'Link added') }, 'Add a link'),

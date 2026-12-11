@@ -15,7 +15,7 @@ export const ACTIVITIES = {
   send_to_ai: 'Send to AI', ai_extract_page: 'AI extract page', ai_read_document: 'AI read document',
   ai_calculator: 'AI calculator question', ai_timeline_find: 'AI find periods', ai_timeline_accept: 'Accept AI period', ai_timeline_explain: 'AI explain timeline',
   fill_form: 'Fill form', submit_form: 'Submit form',
-  complete_step: 'Complete step', by_hand: 'Carry on alone', reopen_step: 'Do a step that isn’t needed', set_reference: 'Set the case reference', skip_step: 'Skip step', follow_step_link: 'Follow step link', open_email: 'Open email',
+  complete_step: 'Complete step', by_hand: 'Carry on alone', reopen_step: 'Do a step that isn’t needed', set_reference: 'Set the case reference', skip_step: 'Skip step', follow_step_link: 'Follow step link', open_email: 'Open email', make_document: 'Make document',
   update_flow: 'Use the changed flow',
   blocked_action: 'Blocked by site rules',
 };

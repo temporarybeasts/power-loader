@@ -1,6 +1,6 @@
 // The active case in the sidebar: what this page is to the case, conflicts, per-form progress, clips and fields.
 import { NOT_HERE } from '../lib/build-hosts.js';
-import { h, plural, time, draftInput, clearDraft, drafts, copyText } from '../ui/dom.js';
+import { h, plural, time, draftInput, clearDraft, drafts, copyText, announce, describeError } from '../ui/dom.js';
 import {
   caseKeys, clipTally, conflictKeys, confirmIdentity, contribution, decide, excludeValue, fieldState, fillStale, formProgress, identityWarnings,
   isRequired, markSubmitted, neededBy, notNeededKeys, removeClip, restoreValue, setManual, settled, undecide, unmarkSubmitted,
@@ -11,7 +11,9 @@ import { logEvent } from '../lib/activity.js';
 import { pageLogInfo } from '../lib/core.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { aiReady } from '../lib/ai/settings.js';
-import { MAILTO_SAFE, caseVars, composeLink, emailApp, emailFor, markStep, stepAddress } from '../lib/journey.js';
+import { MAILTO_SAFE, caseVars, composeLink, documentFor, documentKeys, documentUnknown, emailApp, emailFor, markStep, stepAddress } from '../lib/journey.js';
+import { DOCX_TYPE, MAX_PICKED, fromBase64, mergeDocx, templateFields } from '../lib/docx.js';
+import { saveFile } from '../ui/download.js';
 import { stepReader } from './tools/reader-ui.js';
 import { SOURCE_TEXT, allowed, globVerdict } from '../lib/access.js';
 import { stepsCard } from './steps.js';
@@ -41,7 +43,7 @@ const NO_OPEN = 'Power Loader doesn’t open this address: the site rules block 
 
 // Is a step's own page one the site rules block? Judged by its address or pattern.
 export const stepBlocked = (data, lib, s) => !!(data.access && STEP_ACTION[s.role] && stepAddress(lib, s) && globVerdict(data.access, stepAddress(lib, s), STEP_ACTION[s.role]).verdict === 'blocked');
-export const STEP_ROLE = { guide: 'Page to visit', input: 'Page to clip', output: 'Form to fill', email: 'Email to send', scan: 'Screenshot to read', fetch: 'Pages to fetch' };
+export const STEP_ROLE = { guide: 'Page to visit', input: 'Page to clip', output: 'Form to fill', email: 'Email to send', scan: 'Screenshot to read', fetch: 'Pages to fetch', document: 'Document to make' };
 export const varLabel = (lib, k) => (k === 'ref' ? 'Case reference' : label(lib, k));
 
 // A value a link needs and the case doesn't have yet: the case reference, or a value typed by the caseworker.
@@ -95,6 +97,84 @@ export function emailBlock(context, s, done, { main = !done } = {}) {
       e.subject ? Button({ icon: 'copy', size: 's', 'data-key': 'step-email-subject', onclick: () => copyText(e.subject, 'Subject') }, 'Copy the subject') : null,
       e.body ? Button({ icon: 'copy', size: 's', 'data-key': 'step-email-text', onclick: () => copyText(e.body, 'Text') }, 'Copy the text') : null),
     h('span', { class: 'muted' }, `Power Loader doesn’t send it: ${where} opens with it written, for you to check and send.`));
+}
+
+// A template the caseworker picked for one document step instead of the flow's: held here while the sidebar
+// is open, by step id, and never stored. { name, bytes, uses, merge } or { name, error }.
+const picked = new Map();
+
+/** The document a step makes for this case: the template it uses (the flow's, or one picked), what it needs. */
+function documentPlan(context, s) {
+  const { data, lib } = context;
+  const vars = caseVars(data.case, lib, { text: true });
+  const mine = picked.get(s.id);
+  const template = mine && !mine.error ? mine : s.document?.template || null;
+  const doc = { ...s.document, template };
+  // A name the template uses that isn't a field can't be given a value: it is left in, and said, not asked for.
+  const missing = documentKeys(doc, lib.fields).filter((k) => (k === 'ref' || Object.hasOwn(lib.fields, k)) && (vars[k] == null || vars[k] === ''));
+  const { filename } = documentFor(s.document, vars, template?.name);
+  return { vars, template, doc, picked: mine || null, missing, unknown: documentUnknown(doc, lib.fields), filename };
+}
+
+/** The values a document step still needs from the case. */
+export const documentMissing = (context, s) => documentPlan(context, s).missing;
+
+async function pickTemplate(context, s, file) {
+  if (!file) return;
+  try {
+    if (file.size > MAX_PICKED) throw new Error(`It is over ${MAX_PICKED / 1_000_000} MB`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const { names, merge } = await templateFields(bytes);
+    picked.set(s.id, { name: file.name, bytes, uses: names, merge });
+    announce(`Using ${file.name} for this document`);
+  } catch (e) {
+    picked.set(s.id, { name: file.name, error: describeError(e) });
+  }
+  context.act.render();
+}
+
+/**
+ * A document step: a Word template filled in from the case, saved where the caseworker chooses. The flow's
+ * template, or one they pick for this document only. Nothing is sent by Power Loader: the file is on their
+ * computer, for them to check and send.
+ */
+export function documentBlock(context, s, done, { main = !done } = {}) {
+  const { lib, act } = context;
+  const plan = documentPlan(context, s);
+  const { template, missing, unknown, filename } = plan;
+  const inputId = `doc-pick-${s.id}`;
+  const make = async () => {
+    try {
+      const bytes = plan.picked && !plan.picked.error ? plan.picked.bytes : fromBase64(template.data);
+      const out = await mergeDocx(bytes, plan.vars, lib.fields);
+      await saveFile(filename, out.bytes, DOCX_TYPE, { saveAs: true });
+      await act.update((cs) => {
+        logEvent(cs, 'make_document', { detail: s.name });
+        if (!done) markStep(cs, s.id, true);
+      }, `${filename} is saved. Open it and check it before you send it.`);
+    } catch (e) {
+      // Cancelled in the Save As window: nothing to say.
+      if (/cancel/i.test(describeError(e))) return;
+      announce(`Couldn’t make the document: ${describeError(e)}`, { error: true });
+    }
+  };
+  const names = [...unknown.names.map((n) => `{${n}}`), ...unknown.merge];
+  return h('div', { class: 'stack', style: 'gap:6px', 'data-key': 'step-document' },
+    h('div', { class: 'stack', style: 'gap:3px;border:1px solid var(--border);border-radius:6px;padding:8px' },
+      h('div', {}, h('span', { class: 'muted' }, 'Template '), template ? h('b', { 'data-key': 'step-document-template' }, template.name) : h('i', { class: 'muted' }, 'none'),
+        plan.picked && !plan.picked.error ? h('span', { class: 'muted' }, ' (yours, for this document only)') : null),
+      h('div', {}, h('span', { class: 'muted' }, 'Saves as '), h('span', { 'data-key': 'step-document-name', style: 'overflow-wrap:anywhere' }, filename))),
+    plan.picked?.error ? Paragraph({ class: 'notice warn', role: 'alert' }, `${plan.picked.name} can’t be used: ${plan.picked.error}.`) : null,
+    names.length ? Paragraph({ class: 'notice warn', 'data-key': 'step-document-unknown' }, `The template has ${names.join(', ')}, which ${names.length === 1 ? 'isn’t a field' : 'aren’t fields'} of this flow: ${names.length === 1 ? 'it is' : 'they are'} left as written.`) : null,
+    h('div', { class: 'row' },
+      Button({
+        class: main ? 'primary big' : 'sm', 'data-key': 'step-document-make', disabled: !template || missing.length > 0,
+        title: !template ? 'The step has no template' : missing.length ? `Needs ${missing.map((k) => varLabel(lib, k)).join(', ')}` : undefined, onclick: make,
+      }, 'Make the document'),
+      Button({ icon: 'upload', size: 's', 'data-key': 'step-document-pick', onclick: () => document.getElementById(inputId)?.click() }, 'Use a different template…'),
+      plan.picked ? Button({ variant: 'link', size: 's', 'data-key': 'step-document-unpick', onclick: () => { picked.delete(s.id); act.render(); } }, 'Back to the flow’s template') : null,
+      h('input', { type: 'file', id: inputId, accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', hidden: true, 'aria-label': 'Word template to use', onchange: (e) => { const f = e.target.files?.[0]; e.target.value = ''; pickTemplate(context, s, f); } })),
+    h('span', { class: 'muted' }, 'Power Loader saves the document on this computer, where you choose. It sends it nowhere.'));
 }
 
 /**
